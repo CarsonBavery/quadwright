@@ -92,6 +92,7 @@ then cut to it. `HeightGrid` values sit *on* grid points, not in cell corners.
 | `fab/coupon.py` | clearance test piece | `build_coupon`, `build_manifest`, `DEFAULT_CLEARANCES_MM` | `tests/fab/test_coupon.py` |
 | `fab/testpiece.py` | trial cut from a kit's riskiest parts (FR-34) | `build_test_piece`, `TestPiece`, `build_cut_sheet`, `MAX_PART_SIDE_MM`, `ROW_WIDTH_MM`, `MARGIN_MM` | `tests/fab/test_testpiece.py` |
 | `check/rules.py` | manufacturability rules (FR-26) | `check_kit`, `Finding`, `THIN_WALL_MM`, `MIN_SUPPORT_SHARE` | `tests/check/test_rules.py` |
+| `check/regress.py` | rebuild every downloaded campus, compare with last time (FR-27); run by `scripts/regress.*` | `run`, `compare`, `measure`, `METRICS`, `BASELINE_PATH` | `tests/check/test_regress.py` |
 | `check/report.py` | check_report.txt | `summarize`, `build_check_report` | `tests/check/test_report.py` |
 | `export/kit.py` | kit.json reader and writer | `write_kit`, `load_kit`, `SCHEMA_VERSION` (raise it when the format changes), `KitVersionError` | `tests/export/test_kit.py` |
 | `export/scene.py` (#34) | assembled campus | `PlacedBuilding`, `seat_building`, `place_buildings`, `build_campus_scene`, `write_glb`, `WALNUT_RGBA`, `MAPLE_SHADES_RGBA` | `tests/export/test_scene.py` |
@@ -142,6 +143,7 @@ cache. Tests never touch the network: fixtures are
 ## Workflow facts
 
 - Check everything: `scripts/check.ps1` (Windows) / `scripts/check.sh`. CI (`.github/workflows/ci.yml`) runs ruff check, ruff format --check, pytest, validate example.
+- Before merging a geometry change: `scripts/regress.ps1` / `.sh`. It rebuilds into `outputs/`, saves its numbers in `data/regress.json`, and needs `--accept` to save worse ones.
 - pre-commit runs ruff + whitespace hooks on commit.
 - Python `.venv/Scripts/python` on this machine. `requires-python >=3.11`, CI uses 3.12.
 - Branch per change (`feat/ fix/ chore/ docs/`), PR on push, ask before merging.
