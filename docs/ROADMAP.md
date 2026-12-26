@@ -84,8 +84,9 @@ A round bit leaves a radius of `tool.radius_mm` in every inside corner of a pock
 Ordered by detail gained per unit of work. Measured detail comes before estimated detail (ADR-0005).
 
 ### M21 Detail budget and district kits (FR-28, ADR-0007)
+**District kits done:** `campus.focus` builds part of a campus on a base shaped around its buildings (`unc-charlotte-core.yaml`). Still to do:
 - `resolvable_mm(scale, tool)` reports the smallest real-world feature, in meters, that survives. `audit` prints it, and every later step calls it before adding detail.
-- Config: an optional `tool.finishing` bit, and an optional `campus.focus` sub-area for district kits. *Schema change, so update example-university.yaml in the same PR.*
+- Config: an optional `tool.finishing` bit. *Schema change, so update example-university.yaml in the same PR.*
 
 ### M22 Stepped heights, LoD1.3 (FR-29)
 Most of the visible "not a block" effect, cheaply:
@@ -138,7 +139,7 @@ Per CLAUDE.md ("ask rather than guess" on fabrication):
 | --- | --- |
 | M17 | pad apron width; whether pads may cut below the 23 mm floor |
 | M18 | dogbone reliefs vs rounded tenons |
-| M21 | finishing bit size; district scale for UNC's core |
+| M21 | finishing bit size; vertical exaggeration for district kits (1.5x now, copied from the whole campus) |
 
 ## Good hands-on pieces (learning mode)
 Each is about 5-10 lines with a real trade-off:

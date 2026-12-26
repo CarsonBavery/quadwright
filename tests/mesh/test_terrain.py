@@ -4,7 +4,12 @@ import numpy as np
 import pytest
 from shapely.geometry import MultiPolygon, Polygon
 
-from quadwright.mesh.terrain import FlatGround, GroundHeightLookup, build_terrain_plate
+from quadwright.mesh.terrain import (
+    FlatGround,
+    GroundHeightLookup,
+    build_terrain_plate,
+    clip_to_outline,
+)
 from quadwright.resolve.terrain import HeightGrid
 
 
@@ -209,3 +214,19 @@ def test_fr10_terrain_block_is_a_consistent_outward_facing_solid():
         np.abs(mesh.face_normals[:, 2]) > 0.5
     )
     assert np.all(mesh.face_normals[top_faces, 2] > 0)
+
+
+def test_fr28_terrain_is_cut_to_an_l_shaped_outline():
+    heights = np.add.outer(np.arange(11.0), np.arange(11.0))  # rises to the northeast
+    block = build_terrain_plate(HeightGrid(heights, (0.0, 0.0), 10.0), 1.0, 1.0, 23.0)
+    outline = Polygon([(0, 0), (95, 0), (95, 45), (45, 45), (45, 95), (0, 95)])
+
+    base = clip_to_outline(block, outline)
+
+    assert base.is_watertight
+    assert base.bounds[0] == pytest.approx([0, 0, 0], abs=1e-3)
+    assert base.bounds[1][:2] == pytest.approx([95, 95], abs=1e-3)
+    # Ground height is (x + y) / 10 above the floor, so its average over the
+    # outline is its height at the centroid.
+    mean_rise = (outline.centroid.x + outline.centroid.y) / 10
+    assert base.volume == pytest.approx(outline.area * (23 + mean_rise), rel=1e-3)

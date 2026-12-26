@@ -21,6 +21,8 @@ configs/campuses/<c>.yaml --load_config--> CampusConfig
         v
   resolve/lidar_heights.py  measure_building_heights + apply_lidar_heights (FR-20, #34)
         v                  list[Building]  (meters, UTM)
+  parts/district.py   select_district, only with campus.focus: buildings, base outline and scale together (FR-28)
+        v
   mesh/scale.py       compute_scale_mm_per_m, scale_buildings -> footprints_mm, heights_mm (campus mm)
         v
   parts/merge.py      build_parts: group_nearby_buildings -> group_footprint -> drop narrower_than_tool
@@ -30,6 +32,7 @@ configs/campuses/<c>.yaml --load_config--> CampusConfig
   joinery/cut.py      boss_for_joint (add to part), pocket_cutter_for_part (subtract from flat base)
   mesh/extrude.py     extrude_box, build_base_plate        mesh/terrain.py build_terrain_plate
         v
+  (<c> below is campus.kit_name: the campus name, plus "-<focus name>" for a district)
   outputs/<c>/  parts/*.stl, base.stl, heightmap.png, tier_report.txt, setup_sheets.txt,
                 model.glb, model.png (#34), footprints.png (preview)
   data/interim/<c>/kit.json   always written (export/kit.py write_kit) -- the contract
@@ -53,27 +56,30 @@ import the CLI. They talk through `model.py` types and files under `data/`.
 | glTF export | meters, +Y up | `export/scene.py` `_MM_Z_UP_TO_M_Y_UP` |
 
 `campus_bbox_local` is a slightly rotated quad in UTM, not an
-axis-aligned rectangle. The flat base uses the quad and the terrain grid
-uses its bounds.
+axis-aligned rectangle. For a whole campus the base outline is that quad; for
+a district it is `District.outline_m`, and the campus mm origin is that
+outline's min corner. The terrain grid covers the outline's bounds and is
+then cut to it. `HeightGrid` values sit *on* grid points, not in cell corners.
 
 ## Modules
 
 | File | Owns | Key symbols | Tests |
 | --- | --- | --- | --- |
 | `model.py` | domain types, no heavy imports | `Building`, `Part`, `Joint`, `Setup`, `Kit`, `FabSpec` (tool, scale, depths a kit was built with), `Tier` (MERGE 0, BLOCK 1, ROTATED 2, HERO 3), `HeightSource`, `RoofShape` | via others |
-| `config.py` | YAML schema (pydantic, `extra="forbid"`) | `CampusConfig` (campus, scale, tool, materials, heights, tiers, roofs, outputs), `OutputKind`, `load_config`, `SpeciesConfig`, `load_species_config` | `tests/test_config.py` |
+| `config.py` | YAML schema (pydantic, `extra="forbid"`) | `Focus`, `CampusArea.kit_name`, `CampusConfig` (campus, scale, tool, materials, heights, tiers, roofs, outputs), `OutputKind`, `load_config`, `SpeciesConfig`, `load_species_config` | `tests/test_config.py` |
 | `cli.py` | typer app, `build` orchestration | `validate`, `fetch`, `preview`, `audit`, `build` (runs the check, report-only), `check` (exits 1 on errors), `coupon`; stubs `jig`, `sheets` (`_planned`); helpers `_load_campus_buildings`, `_cached_lidar_paths`, `_load_terrain_grid`, `_build_base`, `_run_check`, `_kit_path` | `tests/test_cli.py` |
 | `sources/osm.py` | Overpass/Nominatim via osmnx, cache-if-exists | `fetch_buildings`, `fetch_campus_boundary` | `tests/sources/test_osm.py` (mocked) |
 | `sources/lidar.py` | USGS 3DEP tiles: `.vpc` index + `0_file_download_links.txt` | `fetch_campus_lidar` (writes `lidar/tiles.json` manifest first), `cached_lidar_tiles` (raises `IncompleteLidarError` on a partial set), `_download` (retries 429/5xx, `Retry-After` or 10-160 s backoff), `_download_once` (`.part` then rename) | `tests/sources/test_lidar.py` |
-| `geo/footprints.py` | normalize + reproject + boundary filter | `load_buildings`, `_in_campus_scope` (centroid-in-boundary OR `historic=*` OR named include), `load_campus_boundary`, `campus_bbox_local`, `utm_crs_for_bbox` | `tests/geo/test_footprints.py` |
+| `geo/footprints.py` | normalize + reproject + boundary filter | `load_buildings`, `_in_campus_scope` (centroid-in-boundary OR `historic=*` OR named include), `load_campus_boundary`, `campus_bbox_local`, `focus_area_local`, `utm_crs_for_bbox` | `tests/geo/test_footprints.py` |
 | `geo/render.py` | matplotlib PNGs | `render_footprints`, `render_heightmap`, `render_model` (#34, two panels: whole + core close-up) | `tests/geo/test_render.py` |
 | `resolve/heights.py` | rule-based height | `resolve_height`, `_parse_height_tag` | `tests/resolve/test_heights.py` |
-| `resolve/terrain.py` | ground grid from LAS class 2 | `HeightGrid`, `build_height_grid` (per-cell mean, `_fill_empty_cells`), `GROUND_CLASSIFICATION`, `_vertical_unit_to_meters` | `tests/resolve/test_terrain.py` |
+| `resolve/terrain.py` | ground grid from LAS class 2 | `HeightGrid`, `build_height_grid` (mean around each grid point, `_fill_empty_cells`), `ignore_ground_outside`, `GROUND_CLASSIFICATION`, `_vertical_unit_to_meters` | `tests/resolve/test_terrain.py` |
 | `resolve/lidar_heights.py` (#34) | LoD1 heights from LAS class 6 | `measure_building_heights` (roof p70 - ground p5 in a 0.5-4 m ring), `apply_lidar_heights` (replaces only `levels`/`default`), `_PointsSortedByX` | `tests/resolve/test_lidar_heights.py` |
 | `mesh/scale.py` | m -> mm | `compute_scale_mm_per_m` (min of the two axis factors), `to_model_mm`, `scale_buildings` | `tests/mesh/test_scale.py` |
 | `mesh/extrude.py` | flat boxes, no booleans (ADR-0004) | `extrude_box` (simplifies at `_SIMPLIFY_MM` 0.001 first; handles MultiPolygon by concatenation), `build_base_plate`, `base_stock_mm` (blank thickness = top z, FR-22), `BASE_PLATE_THICKNESS_MM` | `tests/mesh/test_extrude.py` |
-| `mesh/terrain.py` | terrain solid + seating | `build_terrain_plate`, `GroundSurface` protocol, `FlatGround`, `GroundHeightLookup` (exact triangle interp, `min_height_under`) | `tests/mesh/test_terrain.py` |
+| `mesh/terrain.py` | terrain solid + seating | `build_terrain_plate`, `clip_to_outline`, `GroundSurface` protocol, `FlatGround`, `GroundHeightLookup` (exact triangle interp, `min_height_under`) | `tests/mesh/test_terrain.py` |
 | `parts/merge.py` | buildings -> Parts (ADR-0006) | `group_nearby_buildings` (flood fill, gap <= `tiers.merge_gap_mm` in model mm), `group_footprint` (closing + bridges -> always one Polygon), `narrower_than_tool` (dropped; CLI lists them as buildings in no part), `build_parts` | `tests/parts/test_merge.py` |
+| `parts/district.py` | campus-shaped district bases (ADR-0007) | `select_district`, `District`, `outline_around`, `OUTLINE_REACH_MM` | `tests/parts/test_district.py` |
 | `parts/tiers.py` | tier rule | `assign_tier`: override > height > rotate threshold -> ROTATED; narrow side < merge threshold -> MERGE; else BLOCK | `tests/parts/test_tiers.py` |
 | `parts/setups.py` | tier -> setups | `assign_setups` (BLOCK: top; ROTATED/HERO: top + 4 sides) | `tests/parts/test_setups.py` |
 | `parts/report.py` / `sheets.py` | text outputs | `build_tier_report` (+ skipped buildings section), `build_setup_sheets` | `tests/parts/test_report.py`, `test_sheets.py` |
@@ -102,6 +108,7 @@ classifier planned, `pip install -e ".[ml]"` adds scikit-learn).
 | `ROOF_PERCENTILE` / `GROUND_PERCENTILE` | 70 / 5 | `resolve/lidar_heights.py` |
 | `MIN_ROOF_POINTS` / `MIN_RELATIVE_DENSITY` | 10 / 0.5 | `resolve/lidar_heights.py` |
 | `THIN_WALL_MM` / `MAX_UNREACHABLE_SHARE` | 1.0 / 0.10 (placeholders) | `check/rules.py` |
+| `campus.focus.rim_mm` / `OUTLINE_REACH_MM` | 10 / 20 (looks, not measured) | campus YAML / `parts/district.py` |
 | terrain cell size | `tool.diameter_mm / scale_mm_per_m` (~22 m at UNC) | `cli._load_terrain_grid` |
 | coupon | 20 mm pockets, 10 mm deep, 0.05-0.25 clearances | `fab/coupon.py` |
 
@@ -111,6 +118,7 @@ classifier planned, `pip install -e ".[ml]"` adds scikit-learn).
 | --- | --- | --- | --- | --- | --- |
 | example-university | synthetic, no boundary/LIDAR | -- | -- | -- | CI validate only |
 | unc-charlotte | `NC_Phase_4..._Mecklenburg_2016` | ~1:7000 | ~22 m real | OSM + boundary + LIDAR | full build: 286 buildings -> 109 parts, 70 dropped; base stock 33.6 mm |
+| unc-charlotte, `focus: core` | `unc-charlotte-core.yaml`, same data | ~1:2800 | ~9 m real | shared with unc-charlotte | flat base only so far: 117 buildings -> 55 parts |
 | uw-madison | `WI_5County_B24` | ~1:9600 | ~30 m real | OSM + boundary + LIDAR (17 tiles; first fetch was rate-limited at 3) | `preview` only |
 
 `data/` and `outputs/` are gitignored and can be regenerated from config +

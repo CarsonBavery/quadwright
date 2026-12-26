@@ -56,6 +56,19 @@ def build_terrain_plate(
     return solid
 
 
+def clip_to_outline(terrain: trimesh.Trimesh, outline_mm: Polygon) -> trimesh.Trimesh:
+    """Cut a terrain block down to the base outline, whatever its shape (FR-28).
+
+    Like a cookie cutter: keep only what is inside the outline, extruded
+    taller than the block at both ends so no cutter face lies exactly on a
+    terrain face (booleans are unreliable when two faces coincide).
+    """
+    top_mm = float(terrain.bounds[1][2])
+    cutter = trimesh.creation.extrude_polygon(outline_mm, top_mm + 2.0)
+    cutter.apply_translation([0.0, 0.0, -1.0])
+    return terrain.intersection(cutter)
+
+
 class GroundSurface(Protocol):
     """Anything a building or part can be seated on: a terrain block or a flat slab."""
 

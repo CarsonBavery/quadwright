@@ -6,10 +6,10 @@ import laspy
 import numpy as np
 import pyproj
 import pytest
-from shapely.geometry import Point
+from shapely.geometry import Point, box
 
 from quadwright.geo.footprints import campus_bbox_local, utm_crs_for_bbox
-from quadwright.resolve.terrain import build_height_grid
+from quadwright.resolve.terrain import HeightGrid, build_height_grid, ignore_ground_outside
 
 EXAMPLE_BBOX = (-80.000, 35.000, -79.990, 35.008)  # same campus as tests/geo/test_footprints.py
 
@@ -153,3 +153,44 @@ def test_fr10_campus_outline_matches_grid_origin():
     # just guards the other tests' assumptions.
     outline = campus_bbox_local(EXAMPLE_BBOX)
     assert outline.contains(Point(*_local_xy(INSIDE_LON, INSIDE_LAT)))
+
+
+def _write_slope(path: Path) -> Path:
+    """Dense ground rising 1 m per 10 m eastward, over and past the whole campus."""
+    lons, lats = np.meshgrid(np.linspace(-80.001, -79.989, 400), np.linspace(34.999, 35.009, 300))
+    xs = [_local_xy(lon, 35.004)[0] for lon in lons[0]]
+    points = [
+        (lon, lat, (x - xs[0]) / 10, 2)
+        for lon, lat, x in zip(lons.ravel(), lats.ravel(), np.tile(xs, 300), strict=True)
+    ]
+    return _write_las(path, points)
+
+
+def test_fr10_heights_are_centered_on_their_grid_points(tmp_path):
+    # Regression: cells were averaged from their corner outward but drawn at
+    # the corner, sliding the terrain half a cell (11 m on unc-charlotte).
+    grid = build_height_grid([_write_slope(tmp_path / "s.las")], EXAMPLE_BBOX, cell_size_m=50.0)
+    west_edge_x = _local_xy(-80.001, 35.004)[0]
+    x_m = grid.origin_m[0] + 5 * 50.0
+    assert grid.heights_m[8, 5] == pytest.approx((x_m - west_edge_x) / 10, abs=0.2)  # 2.5 m if not
+
+
+def test_fr10_grid_reaches_the_far_edge_of_its_bounds(tmp_path):
+    path = _write_slope(tmp_path / "s.las")
+    x, y = _local_xy(-79.997, 35.002)
+    district = (x, y, x + 333.0, y + 201.0)
+    for bounds in (None, district):
+        grid = build_height_grid([path], EXAMPLE_BBOX, 50.0, bounds)
+        min_x, min_y, max_x, max_y = bounds or campus_bbox_local(EXAMPLE_BBOX).bounds
+        assert grid.origin_m == (min_x, min_y)
+        assert min_x + (grid.shape[1] - 1) * 50.0 >= max_x
+        assert min_y + (grid.shape[0] - 1) * 50.0 >= max_y
+
+
+def test_fr28_ground_outside_the_base_does_not_set_the_lowest_point():
+    heights = np.full((10, 10), 100.0)
+    heights[2, 2] = 95.0  # a dip on the base
+    heights[9, 9] = 50.0  # a creek well outside it
+    trimmed = ignore_ground_outside(HeightGrid(heights, (0.0, 0.0), 10.0), box(0, 0, 50, 50))
+    assert trimmed.heights_m.min() == 95.0
+    assert trimmed.heights_m[2, 2] == 95.0

@@ -9,6 +9,7 @@ import yaml
 from typer.testing import CliRunner
 
 from quadwright.cli import app
+from quadwright.export.kit import load_kit
 from quadwright.mesh.extrude import BASE_PLATE_THICKNESS_MM
 from quadwright.resolve.terrain import HeightGrid
 
@@ -347,7 +348,7 @@ def test_fr26_a_terrain_base_fails_the_check_for_having_no_pockets(tmp_path, mon
     # Flat 8x8 ground, standing in for real LIDAR. It covers less than the
     # campus outline, so the base comes out short too.
     grid = HeightGrid(np.full((8, 8), 200.0), (0.0, 0.0), 10.0)
-    monkeypatch.setattr("quadwright.cli._load_terrain_grid", lambda cfg, scale: grid)
+    monkeypatch.setattr("quadwright.cli._load_terrain_grid", lambda cfg, scale, outline: grid)
     data = yaml.safe_load(Path(EXAMPLE).read_text())
     data["campus"]["lidar_project"] = "FAKE_STATE/FAKE_County_2020"
     data["outputs"] = ["base_stl"]
@@ -360,3 +361,54 @@ def test_fr26_a_terrain_base_fails_the_check_for_having_no_pockets(tmp_path, mon
     report = (tmp_path / "outputs" / "example-university" / "check_report.txt").read_text()
     assert "no-pockets" in report
     assert "base-too-small" in report
+
+
+@pytest.mark.parametrize("terrain", [False, True], ids=["flat", "terrain"])
+def test_fr28_district_base_follows_its_buildings(tmp_path, monkeypatch, terrain):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+
+    def sloping_ground(paths, bbox, cell_m, bounds):
+        columns = int((bounds[2] - bounds[0]) / cell_m) + 2
+        rows = int((bounds[3] - bounds[1]) / cell_m) + 2
+        heights = np.tile(np.arange(columns, dtype=float), (rows, 1))
+        return HeightGrid(heights, bounds[:2], cell_m)
+
+    monkeypatch.setattr("quadwright.cli._cached_lidar_paths", lambda cfg: [])
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["outputs"] = ["base_stl", "part_stl", "model_glb"]
+    data["campus"]["focus"] = {"name": "core", "bbox": [-79.999, 35.001, -79.991, 35.007]}
+    if terrain:
+        data["campus"]["lidar_project"] = "FAKE_STATE/FAKE_County_2020"
+        monkeypatch.setattr("quadwright.cli._cached_lidar_paths", lambda cfg: ["tile.laz"])
+        monkeypatch.setattr("quadwright.cli.measure_building_heights", lambda *a: {})
+        monkeypatch.setattr("quadwright.cli.build_height_grid", sloping_ground)
+    config = tmp_path / "core.yaml"
+    config.write_text(yaml.safe_dump(data))
+
+    result = runner.invoke(app, ["build", str(config)])
+
+    assert result.exit_code == 0, result.output
+    out_dir = tmp_path / "outputs" / "example-university-core"  # not the whole campus's folder
+    base = trimesh.load_mesh(out_dir / "base.stl")
+    assert base.is_watertight
+    width, depth, _ = base.extents
+    assert width <= 450.01 and depth <= 300.01
+    kit = load_kit(tmp_path / "data" / "interim" / "example-university-core" / "kit.json")
+    assert kit.base_plate.area < 0.99 * width * depth  # rounded corners, not a rectangle
+    report = (out_dir / "check_report.txt").read_text()
+    for rule in ("off-base", "base-too-small", "stl-not-solid"):
+        assert rule not in report
+
+
+def test_fr28_empty_focus_area_fails_with_a_reason(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["campus"]["focus"] = {"name": "lawn", "bbox": [-79.9901, 35.0, -79.99, 35.0001]}
+    config = tmp_path / "lawn.yaml"
+    config.write_text(yaml.safe_dump(data))
+    result = runner.invoke(app, ["build", str(config)])
+    assert result.exit_code == 1
+    assert "no buildings" in result.output

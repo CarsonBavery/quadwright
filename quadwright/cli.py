@@ -18,7 +18,12 @@ from quadwright.config import CampusConfig, load_config, load_species_config
 from quadwright.export.kit import KitVersionError, load_kit, write_kit
 from quadwright.export.scene import build_campus_scene, place_buildings, write_glb
 from quadwright.fab.coupon import build_coupon, build_manifest
-from quadwright.geo.footprints import campus_bbox_local, load_buildings, load_campus_boundary
+from quadwright.geo.footprints import (
+    campus_bbox_local,
+    focus_area_local,
+    load_buildings,
+    load_campus_boundary,
+)
 from quadwright.geo.render import render_footprints, render_heightmap, render_model
 from quadwright.joinery.cut import (
     DOWEL_DIAMETER_MM,
@@ -39,13 +44,15 @@ from quadwright.mesh.terrain import (
     GroundHeightLookup,
     GroundSurface,
     build_terrain_plate,
+    clip_to_outline,
 )
 from quadwright.model import Building, FabSpec, Kit
+from quadwright.parts.district import select_district
 from quadwright.parts.merge import build_parts
 from quadwright.parts.report import build_tier_report
 from quadwright.parts.sheets import build_setup_sheets
 from quadwright.resolve.lidar_heights import apply_lidar_heights, measure_building_heights
-from quadwright.resolve.terrain import HeightGrid, build_height_grid
+from quadwright.resolve.terrain import HeightGrid, build_height_grid, ignore_ground_outside
 from quadwright.sources.lidar import (
     IncompleteLidarError,
     cached_lidar_tiles,
@@ -218,10 +225,39 @@ def build(config: Path = ConfigArg) -> None:
     """
     cfg = load_config(config)
     buildings = _load_campus_buildings(cfg, config)
-    campus_outline_m = campus_bbox_local(cfg.campus.bbox)
-    min_x_m, min_y_m, max_x_m, max_y_m = campus_outline_m.bounds
-    origin_m = (min_x_m, min_y_m)
-    scale_mm_per_m = compute_scale_mm_per_m(cfg.scale, max_x_m - min_x_m, max_y_m - min_y_m)
+    left_out: list[Building] = []
+    neighbors: list[Building] = []
+    if cfg.campus.focus is not None:
+        try:
+            district = select_district(
+                buildings,
+                focus_area_local(cfg.campus.focus.bbox, cfg.campus.bbox),
+                cfg.scale,
+                cfg.campus.focus.rim_mm,
+                cfg.tool.diameter_mm,
+                cfg.tiers,
+            )
+        except ValueError as exc:
+            typer.secho(f"{cfg.campus.kit_name}: {exc}.", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from exc
+        buildings = district.buildings
+        left_out, neighbors = district.left_out, district.neighbors
+        base_outline_m, scale_mm_per_m = district.outline_m, district.scale_mm_per_m
+        typer.echo(f"District {cfg.campus.focus.name}: 1:{1000 / scale_mm_per_m:.0f}")
+        for missing, why in (
+            (left_out, "too small to mill, or too far from the rest"),
+            (neighbors, "just outside the district, so the base covers part of their site"),
+        ):
+            if missing:
+                names = ", ".join(b.name or b.osm_id for b in missing)
+                typer.secho(
+                    f"Not in the kit, {why} ({len(missing)}): {names}", fg=typer.colors.YELLOW
+                )
+    else:
+        base_outline_m = campus_bbox_local(cfg.campus.bbox)
+        min_x_m, min_y_m, max_x_m, max_y_m = base_outline_m.bounds
+        scale_mm_per_m = compute_scale_mm_per_m(cfg.scale, max_x_m - min_x_m, max_y_m - min_y_m)
+    origin_m = (base_outline_m.bounds[0], base_outline_m.bounds[1])
 
     footprints_mm, heights_mm = scale_buildings(
         buildings, origin_m, scale_mm_per_m, cfg.scale.vertical_exaggeration
@@ -254,7 +290,7 @@ def build(config: Path = ConfigArg) -> None:
             fg=typer.colors.YELLOW,
         )
 
-    out_dir = Path("outputs") / cfg.campus.name
+    out_dir = Path("outputs") / cfg.campus.kit_name
 
     if "part_stl" in cfg.outputs:
         parts_dir = out_dir / "parts"
@@ -271,23 +307,25 @@ def build(config: Path = ConfigArg) -> None:
     needs_base = "base_stl" in cfg.outputs or wants_model
     terrain_grid: HeightGrid | None = None
     if (needs_base or "heightmap" in cfg.outputs) and cfg.campus.lidar_project:
-        terrain_grid = _load_terrain_grid(cfg, scale_mm_per_m)
+        terrain_grid = _load_terrain_grid(cfg, scale_mm_per_m, base_outline_m)
 
     report: dict[str, Any] = {
         "building_count": len(buildings),
         "part_count": len(parts),
         "skipped_buildings": [{"osm_id": b.osm_id, "name": b.name} for b in skipped],
+        "left_out_buildings": [{"osm_id": b.osm_id, "name": b.name} for b in left_out],
+        "neighbor_buildings": [{"osm_id": b.osm_id, "name": b.name} for b in neighbors],
     }
     base_mesh: trimesh.Trimesh | None = None
     if needs_base:
-        base_mesh = _build_base(cfg, campus_outline_m, origin_m, scale_mm_per_m, terrain_grid)
+        base_mesh = _build_base(cfg, base_outline_m, origin_m, scale_mm_per_m, terrain_grid)
         if terrain_grid is None:
             cutters = [pocket_cutter_for_part(part, BASE_PLATE_THICKNESS_MM) for part in parts]
             if cutters:
                 base_mesh = base_mesh.difference(cutters)
         elif "base_stl" in cfg.outputs:
             typer.secho(
-                f"{cfg.campus.name}'s base_stl is a contoured terrain block; skipping "
+                f"{cfg.campus.kit_name}'s base_stl is a contoured terrain block; skipping "
                 "joinery pockets for now (flat bases only).",
                 fg=typer.colors.YELLOW,
             )
@@ -325,7 +363,8 @@ def build(config: Path = ConfigArg) -> None:
             typer.secho(f"Wrote {glb_path}", fg=typer.colors.GREEN)
         if "model_png" in cfg.outputs:
             png_path = out_dir / "model.png"
-            render_model(scene, png_path, title=f"{cfg.campus.name}: {len(buildings)} buildings")
+            title = f"{cfg.campus.kit_name}: {len(kit_buildings)} buildings"
+            render_model(scene, png_path, title=title)
             typer.secho(f"Wrote {png_path}", fg=typer.colors.GREEN)
 
     if "heightmap" in cfg.outputs:
@@ -352,9 +391,9 @@ def build(config: Path = ConfigArg) -> None:
         sheets_path.write_text(build_setup_sheets(parts), encoding="utf-8")
         typer.secho(f"Wrote {sheets_path}", fg=typer.colors.GREEN)
 
-    base_outline_mm = to_model_mm(campus_outline_m, origin_m, scale_mm_per_m)
+    base_outline_mm = to_model_mm(base_outline_m, origin_m, scale_mm_per_m)
     kit = Kit(
-        campus=cfg.campus.name,
+        campus=cfg.campus.kit_name,
         base_plate=base_outline_mm,
         parts=parts,
         report=report,
@@ -384,13 +423,13 @@ def build(config: Path = ConfigArg) -> None:
 
 
 def _kit_path(cfg: CampusConfig) -> Path:
-    return Path("data/interim") / cfg.campus.name / "kit.json"
+    return Path("data/interim") / cfg.campus.kit_name / "kit.json"
 
 
 def _run_check(cfg: CampusConfig) -> bool:
     """Check the kit on disk, write check_report.txt, and say whether it had no errors."""
     kit = load_kit(_kit_path(cfg))
-    out_dir = Path("outputs") / cfg.campus.name
+    out_dir = Path("outputs") / cfg.campus.kit_name
     findings = check_kit(kit, out_dir)
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -413,7 +452,7 @@ def check(config: Path = ConfigArg) -> None:
     """
     cfg = load_config(config)
     if not _kit_path(cfg).exists():
-        typer.secho(f"No kit built for {cfg.campus.name}.", fg=typer.colors.RED, err=True)
+        typer.secho(f"No kit built for {cfg.campus.kit_name}.", fg=typer.colors.RED, err=True)
         typer.echo(f"Run first: quadwright build {config}", err=True)
         raise typer.Exit(code=1)
     try:
@@ -425,7 +464,9 @@ def check(config: Path = ConfigArg) -> None:
         raise typer.Exit(code=1)
 
 
-def _load_terrain_grid(cfg: CampusConfig, scale_mm_per_m: float) -> HeightGrid:
+def _load_terrain_grid(
+    cfg: CampusConfig, scale_mm_per_m: float, base_outline_m: Polygon
+) -> HeightGrid:
     """Load and grid cached LIDAR tiles. Only call this when campus.lidar_project is set."""
     lidar_paths = _cached_lidar_paths(cfg)
     if not lidar_paths:
@@ -439,23 +480,25 @@ def _load_terrain_grid(cfg: CampusConfig, scale_mm_per_m: float) -> HeightGrid:
     # this is ~22m vs. the naive 2m default (a ~100x fewer cells, 322MB
     # -> ~3MB of actual STL).
     cell_size_m = cfg.tool.diameter_mm / scale_mm_per_m
-    return build_height_grid(lidar_paths, cfg.campus.bbox, cell_size_m)
+    grid = build_height_grid(lidar_paths, cfg.campus.bbox, cell_size_m, base_outline_m.bounds)
+    return ignore_ground_outside(grid, base_outline_m)
 
 
 def _build_base(
     cfg: CampusConfig,
-    campus_outline_m: Polygon,
+    base_outline_m: Polygon,
     origin_m: tuple[float, float],
     scale_mm_per_m: float,
     terrain_grid: HeightGrid | None,
 ) -> trimesh.Trimesh:
     """Build the base plate: a terrain block if a grid was loaded, a flat slab otherwise."""
+    base_outline_mm = to_model_mm(base_outline_m, origin_m, scale_mm_per_m)
     if terrain_grid is not None:
-        return build_terrain_plate(
+        block = build_terrain_plate(
             terrain_grid, scale_mm_per_m, cfg.scale.vertical_exaggeration, BASE_PLATE_THICKNESS_MM
         )
+        return clip_to_outline(block, base_outline_mm)
 
-    base_outline_mm = to_model_mm(campus_outline_m, origin_m, scale_mm_per_m)
     return build_base_plate(base_outline_mm)
 
 

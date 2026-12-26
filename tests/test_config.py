@@ -97,3 +97,36 @@ def test_fr23_merge_gap_defaults_to_half_a_millimeter():
 def test_fr23_negative_merge_gap_is_rejected():
     with pytest.raises(ValidationError):
         Tiers(merge_gap_mm=-0.1)
+
+
+def test_fr28_focus_names_the_kit_and_defaults_the_rim(tmp_path, example_data):
+    assert load_config(EXAMPLE).campus.kit_name == "example-university"
+    example_data["campus"]["focus"] = {"name": "core", "bbox": [-79.998, 35.002, -79.993, 35.006]}
+    cfg = load_config(_write(tmp_path, example_data))
+    assert cfg.campus.kit_name == "example-university-core"
+    assert cfg.campus.focus.rim_mm == 10.0
+
+
+@pytest.mark.parametrize(
+    "bbox, message",
+    [
+        ([-80.1, 35.002, -79.993, 35.006], "inside campus.bbox"),
+        ([-79.993, 35.002, -79.998, 35.006], "west < east"),
+    ],
+)
+def test_fr28_rejects_a_focus_outside_the_campus_or_inverted(tmp_path, example_data, bbox, message):
+    example_data["campus"]["focus"] = {"name": "core", "bbox": bbox}
+    with pytest.raises(ValidationError, match=message):
+        load_config(_write(tmp_path, example_data))
+
+
+def test_fr28_unc_core_shares_the_campus_data_but_not_its_outputs():
+    configs = EXAMPLE.parent
+    core = load_config(configs / "unc-charlotte-core.yaml").campus
+    whole = load_config(configs / "unc-charlotte.yaml").campus
+    assert (core.name, core.bbox, core.lidar_project) == (
+        whole.name,
+        whole.bbox,
+        whole.lidar_project,
+    )
+    assert core.kit_name != whole.kit_name

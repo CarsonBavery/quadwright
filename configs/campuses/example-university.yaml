@@ -11,6 +11,11 @@ campus:
   # include_outside_boundary: ["Old Gym"]    # names to keep even though
   #   they fall outside boundary_query's polygon (historic=* buildings in
   #   OSM are kept automatically and don't need listing here)
+  # focus:                                 # build part of the campus as a larger-scale
+  #   name: core                           #   kit (FR-28), written to outputs/<name>-core.
+  #   bbox: [-79.998, 35.002, -79.993, 35.006]   # roughly where; must be inside bbox above.
+  #   rim_mm: 10                           #   The base is drawn around the buildings found
+  #                                        #   there, this far out, so it isn't a rectangle.
 
 scale:
   target_size_mm: [450, 300]   # or ratio: 2500, never both

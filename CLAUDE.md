@@ -53,5 +53,6 @@ merge rule -> #41 dowels-only-when-they-fit -> #42 LIDAR retry/manifest.
 unc-charlotte builds clean: 109 parts, all STLs watertight, 33.6mm stock.
 uw-madison LIDAR is only partly fetched (USGS 429 quota); re-run fetch.
 M15 `quadwright check` (FR-26) is built and report-only: no campus passes yet.
-Next: district kits (M21) with an outline that follows the campus, then M18 joints.
+District kits (FR-28, ADR-0007) are built: `campus.focus`, base shaped around its
+buildings, first config unc-charlotte-core. Next: M18 joints that fit.
 Reasons and order: docs/PRODUCT_REPORT.md.
