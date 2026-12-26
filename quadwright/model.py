@@ -69,6 +69,9 @@ class Part:
     grain_axis: Literal["x", "y"] = "x"
     joint: Joint | None = None
     setups: tuple[Setup, ...] = ()
+    # Set by quadwright.joinery.seating (FR-24), in base-plate mm / part-local mm.
+    seat_mm: float = 0.0  # height of the part's underside above the base's flat bottom
+    pad_shape: Any = None  # shapely shape cut flat at seat_mm; None on level ground
 
 
 @dataclass(frozen=True)
@@ -82,7 +85,6 @@ class FabSpec:
     base_floor_mm: float  # least wood under any point of the base
     pocket_depth_mm: float
     dowel_diameter_mm: float
-    pockets_cut: bool  # False for a terrain base, which gets no pockets yet
 
 
 @dataclass

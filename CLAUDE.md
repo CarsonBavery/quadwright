@@ -56,6 +56,8 @@ M15 `quadwright check` (FR-26) is built; `build` reports it but does not fail.
 District kits (FR-28, ADR-0007) are built: `campus.focus`, base shaped around its
 buildings, first config unc-charlotte-core.
 M18 joints rounded to the bit on both sides (FR-25, ADR-0008, Carson 2026-12-26):
-district kits pass the check on flat bases. `quadwright testpiece`
-(FR-34) makes the first trial cut. Next: cut it for real, then M17 terrain pockets.
+district kits pass the check. `quadwright testpiece`
+(FR-34) makes the first trial cut. M17 landing pads and pockets on
+terrain (FR-24, ADR-0009) are built, tested only on made-up hills. Next: cut the
+test piece, and run a real LIDAR build.
 Reasons and order: docs/PRODUCT_REPORT.md.

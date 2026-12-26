@@ -230,3 +230,14 @@ def test_fr28_terrain_is_cut_to_an_l_shaped_outline():
     # outline is its height at the centroid.
     mean_rise = (outline.centroid.x + outline.centroid.y) / 10
     assert base.volume == pytest.approx(outline.area * (23 + mean_rise), rel=1e-3)
+
+
+def test_fr24_max_height_under_is_the_highest_ground_in_the_footprint():
+    # A single 10 mm peak in the middle of level ground.
+    heights = np.zeros((3, 3))
+    heights[1, 1] = 10.0
+    ground = GroundHeightLookup(HeightGrid(heights, (0.0, 0.0), 10.0), 1.0, 1.0, 23.0)
+    around_peak = Polygon([(2, 2), (18, 2), (18, 18), (2, 18)])
+    assert ground.max_height_under(around_peak, (0.0, 0.0)) == pytest.approx(33.0)
+    assert ground.min_height_under(around_peak, (0.0, 0.0)) < 28.0
+    assert FlatGround(23.0).max_height_under(around_peak, (0.0, 0.0)) == 23.0

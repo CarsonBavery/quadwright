@@ -21,7 +21,6 @@ FAB = FabSpec(
     pocket_depth_mm=2.0,
     dowel_diameter_mm=3.0,
     base_floor_mm=23.0,
-    pockets_cut=False,
 )
 L_SHAPE = Polygon([(0, 0), (30, 0), (30, 10), (10, 10), (10, 30), (0, 30)])
 
@@ -67,9 +66,10 @@ def test_fr34_neighbors_keep_their_spacing_and_the_rest_are_spread_out():
     assert piece.kit.base_plate.buffer(-MARGIN_MM + 0.01).contains(unary_union(pockets))
 
 
-def test_fr34_base_is_flat_with_pockets_even_for_a_terrain_kit():
-    piece = build_test_piece(_kit())
-    assert piece.kit.fab == replace(FAB, pockets_cut=True)
+def test_fr34_board_is_flat_even_for_a_terrain_kit():
+    on_a_hill = [replace(p, seat_mm=40.0, pad_shape=p.footprint_local.buffer(2)) for p in PARTS]
+    piece = build_test_piece(_kit(on_a_hill))
+    assert {(p.seat_mm, p.pad_shape) for p in piece.kit.parts} == {(23.0, None)}
 
 
 def test_fr34_works_with_a_single_part_and_no_near_neighbors():

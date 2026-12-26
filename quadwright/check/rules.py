@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import cache, reduce
 from pathlib import Path
 from typing import Literal
 
@@ -23,7 +24,8 @@ import numpy as np
 import trimesh
 from shapely import STRtree
 from shapely.affinity import translate
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from quadwright.joinery.cut import placed_pocket
@@ -35,6 +37,7 @@ from quadwright.joinery.milling import (
     pocket_as_milled,
     tenon_fits,
 )
+from quadwright.joinery.seating import placed_body
 from quadwright.model import FabSpec, Joint, Kit, Part
 
 Severity = Literal["error", "warning"]
@@ -46,6 +49,12 @@ THIN_WALL_MM = 1.0
 # PLACEHOLDER: a tenon under less than this share of its part is reported
 # as a warning, since the rest of the part only rests on the base.
 MIN_SUPPORT_SHARE = 0.5
+
+# Slices are taken this far above or below a surface, to be clearly on one side of it.
+_SLICE_MM = 0.05
+
+# Overlaps smaller than this are rounding in the STL file, not wood.
+_SPECK_MM2 = 0.01
 
 
 @dataclass(frozen=True)
@@ -81,8 +90,6 @@ def _check_whole_kit(kit: Kit, fab: FabSpec) -> Iterator[Finding]:
             "error",
             f"pockets and tenons assume a flat end mill, but the config asks for {fab.tool_type}",
         )
-    if not fab.pockets_cut:
-        yield Finding("no-pockets", "error", "the base has no pockets, so no part can be seated")
     if fab.pocket_depth_mm >= fab.base_floor_mm:
         yield Finding(
             "pocket-depth",
@@ -189,10 +196,7 @@ _PART_RULES: tuple[Callable[[Part, FabSpec], Iterator[Finding]], ...] = (
 def _check_placement(kit: Kit) -> Iterator[Finding]:
     """Where parts sit: inside the base outline, clear of each other."""
     outline = kit.base_plate.buffer(TOLERANCE_MM)
-    placed = [
-        translate(p.footprint_local, xoff=p.position_on_base[0], yoff=p.position_on_base[1])
-        for p in kit.parts
-    ]
+    placed = [placed_body(p) for p in kit.parts]
     for part, footprint in zip(kit.parts, placed, strict=True):
         if not outline.contains(footprint):
             yield Finding("off-base", "error", "the part hangs over the edge of the base", part.id)
@@ -243,6 +247,8 @@ def _check_stls(kit: Kit, out_dir: Path) -> Iterator[Finding]:
             return
         base = trimesh.load_mesh(path)
         yield from _check_solid(base, None)
+        if base.is_watertight and kit.fab is not None:
+            yield from _check_seating(kit, kit.fab, base)
         min_x, min_y, max_x, max_y = kit.base_plate.bounds
         short_mm = max(
             base.bounds[0][0] - min_x,
@@ -256,6 +262,65 @@ def _check_stls(kit: Kit, out_dir: Path) -> Iterator[Finding]:
                 "error",
                 f"base.stl stops {short_mm:.1f} mm short of the outline in kit.json",
             )
+
+
+def _check_seating(kit: Kit, fab: FabSpec, base: trimesh.Trimesh) -> Iterator[Finding]:
+    """Does each part really go into the base that was exported? (FR-24)
+
+    Works from horizontal slices of base.stl rather than from the pads in
+    kit.json, so a mistake in making the pads can't hide itself here. The
+    ground never overhangs, so wood that is in the way at any height is in
+    the slice just above the part's underside too.
+    """
+    solid = _as_manifold(base)
+    radius_mm = fab.tool_diameter_mm / 2
+
+    @cache  # on a flat base every part asks for the same few slices
+    def wood_at(z_mm: float) -> BaseGeometry:
+        rings = [Polygon(ring) for ring in solid.slice(z_mm).to_polygons()]
+        # Outer edges and holes come back alike; overlapping them cancels out the holes.
+        return reduce(lambda a, b: a.symmetric_difference(b), rings, Polygon())
+
+    for part in kit.parts:
+        body = placed_body(part)
+        joint = _placed_joint(part, fab)
+        # Only the surroundings matter, and slices of a whole campus are big.
+        window = body.envelope.buffer(6 * radius_mm)
+        above = wood_at(round(part.seat_mm + _SLICE_MM, 3)).intersection(window)
+        cleared = pocket_as_milled(window.difference(above), radius_mm).buffer(TOLERANCE_MM)
+        if body.difference(cleared).area > _SPECK_MM2:
+            yield Finding(
+                "part-blocked", "error", "the ground beside the part is in its way", part.id
+            )
+        if joint is not None:
+            low = wood_at(round(part.seat_mm - fab.pocket_depth_mm + _SLICE_MM, 3))
+            if joint.intersection(low).area > _SPECK_MM2:
+                yield Finding(
+                    "joint-blocked", "error", "the base has no pocket where the joint goes", part.id
+                )
+        below = wood_at(round(part.seat_mm - _SLICE_MM, 3)).buffer(TOLERANCE_MM)
+        if body.difference(unary_union([below, placed_pocket(part)])).area > _SPECK_MM2:
+            yield Finding("unsupported", "error", "part of the building hangs over a gap", part.id)
+
+        rim = body.buffer(radius_mm + 0.5)  # just past the pad's edge
+        if rim.intersects(wood_at(round(part.seat_mm + part.height_mm, 3))):
+            yield Finding(
+                "buried", "warning", "the ground beside the part is higher than its roof", part.id
+            )
+
+
+def _placed_joint(part: Part, fab: FabSpec) -> BaseGeometry | None:
+    """The outline of what goes down into the base: the tenon, or the dowel pins."""
+    joint = part.joint
+    if joint is None:
+        return None
+    shape = joint.tenon_shape
+    if joint.kind == "dowels":
+        pin_mm = fab.dowel_diameter_mm / 2 - joint.clearance_mm
+        shape = unary_union([Point(p).buffer(pin_mm) for p in joint.dowel_points])
+    if shape is None:
+        return None
+    return translate(shape, xoff=part.position_on_base[0], yoff=part.position_on_base[1])
 
 
 def _check_solid(mesh: trimesh.Trimesh, part_id: str | None) -> Iterator[Finding]:
@@ -274,10 +339,13 @@ def _count_bodies(mesh: trimesh.Trimesh) -> int:
     trimesh has `body_count`, but it needs scipy, which isn't a
     dependency here. manifold3d (already used for booleans) does it too.
     """
-    solid = manifold3d.Manifold(
+    return len(_as_manifold(mesh).decompose())
+
+
+def _as_manifold(mesh: trimesh.Trimesh) -> manifold3d.Manifold:
+    return manifold3d.Manifold(
         manifold3d.Mesh(
             vert_properties=np.asarray(mesh.vertices, dtype=np.float32),
             tri_verts=np.asarray(mesh.faces, dtype=np.uint32),
         )
     )
-    return len(solid.decompose())

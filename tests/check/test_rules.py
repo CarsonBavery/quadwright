@@ -7,6 +7,7 @@ import trimesh
 from shapely.geometry import Polygon, box
 
 from quadwright.check.rules import check_kit
+from quadwright.joinery.cut import pocket_cutter_for_part
 from quadwright.joinery.milling import body_outline, joint_outline
 from quadwright.model import FabSpec, Joint, Kit, Part, Setup, Tier
 
@@ -19,7 +20,6 @@ FAB = FabSpec(
     base_floor_mm=23.0,
     pocket_depth_mm=2.0,
     dowel_diameter_mm=4.0,
-    pockets_cut=True,
 )
 SETUPS = (Setup(0, "top"), Setup(1, "bottom"))
 L_SHAPE = Polygon([(0, 0), (30, 0), (30, 10), (10, 10), (10, 30), (0, 30)])
@@ -128,7 +128,6 @@ def test_fr26_the_underside_needs_its_own_setup():
     "change, rule",
     [
         ({"tool_type": "v_bit"}, "tool-type"),
-        ({"pockets_cut": False}, "no-pockets"),
         ({"pocket_depth_mm": 23.0}, "pocket-depth"),
     ],
 )
@@ -142,13 +141,15 @@ def test_fr26_an_empty_kit_does_not_pass():
 
 
 def test_fr26_stl_rules(tmp_path):
-    kit = _kit(_part(box(0, 0, 12, 12)), outputs=("part_stl", "base_stl"))
+    part = replace(_part(box(0, 0, 12, 12)), seat_mm=23.0)
+    pocket = pocket_cutter_for_part(part)
+    kit = _kit(part, outputs=("part_stl", "base_stl"))
     parts_dir = tmp_path / "parts"
     parts_dir.mkdir()
     assert _rules(kit, tmp_path) == {"stl-missing"}
 
     slab = trimesh.creation.box(bounds=[[0, 0, 0], [100, 80, 23]])
-    slab.export(tmp_path / "base.stl")
+    slab.difference(pocket).export(tmp_path / "base.stl")
     cube = trimesh.creation.box(extents=[12, 12, 8])
     cube.export(parts_dir / "part-0000.stl")
     assert _rules(kit, tmp_path) == set()
@@ -166,10 +167,40 @@ def test_fr26_stl_rules(tmp_path):
     assert [f.message for f in check_kit(kit, tmp_path)] == ["part-0000.stl is not watertight"]
 
     cube.export(parts_dir / "part-0000.stl")
-    trimesh.creation.box(bounds=[[0, 0, 0], [97, 80, 23]]).export(tmp_path / "base.stl")
+    short = trimesh.creation.box(bounds=[[0, 0, 0], [97, 80, 23]])
+    short.difference(pocket).export(tmp_path / "base.stl")
     assert _rules(kit, tmp_path) == {"base-too-small"}
 
 
 def test_fr26_needs_fab_settings():
     with pytest.raises(ValueError, match="fab settings"):
         check_kit(_kit(fab=None), "unused")
+
+
+def _seated_rules(tmp_path, part, *cut_away, pocket=True, ground_mm=26) -> set[str]:
+    """Findings for one part, against a block with these boxes (and its pocket) cut out."""
+    part = replace(part, seat_mm=23.0)
+    cutters = [trimesh.creation.box(bounds=bounds) for bounds in cut_away]
+    if pocket:
+        cutters.append(pocket_cutter_for_part(part))
+    block = trimesh.creation.box(bounds=[[0, 0, 0], [100, 80, ground_mm]])
+    block.difference(cutters).export(tmp_path / "base.stl")
+    return _rules(_kit(part, outputs=("base_stl",)), tmp_path)
+
+
+def test_fr24_check_looks_for_room_for_the_part_in_the_real_base(tmp_path):
+    part = _part(box(0, 0, 12, 12))  # stands at 10..22, 23 mm up, in ground 26 mm high
+    roomy = [[8, 8, 23], [24, 24, 50]]
+    assert _seated_rules(tmp_path, part, roomy) == set()
+    # Exactly the building's size: the bit can't clear its square corners.
+    assert _seated_rules(tmp_path, part, [[10, 10, 23], [22, 22, 50]]) == {"part-blocked"}
+    assert _seated_rules(tmp_path, part, roomy, pocket=False) == {"joint-blocked"}
+    # A neighbor's deeper cut reaching under one side of the part.
+    undercut = [[8, 8, 20], [10.8, 24, 50]]
+    assert _seated_rules(tmp_path, part, roomy, undercut) == {"unsupported"}
+
+
+def test_fr24_check_warns_when_the_hill_is_higher_than_the_roof(tmp_path):
+    part = _part(box(0, 0, 12, 12))  # 8 mm tall, so its roof is at 31 mm
+    roomy = [[8, 8, 23], [24, 24, 50]]
+    assert _seated_rules(tmp_path, part, roomy, ground_mm=35) == {"buried"}

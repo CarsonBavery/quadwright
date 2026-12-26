@@ -76,6 +76,10 @@ class GroundSurface(Protocol):
         self, footprint_local: Polygon | MultiPolygon, position_on_base: tuple[float, float]
     ) -> float: ...
 
+    def max_height_under(
+        self, footprint_local: Polygon | MultiPolygon, position_on_base: tuple[float, float]
+    ) -> float: ...
+
 
 class FlatGround:
     """A flat base plate's top surface: the same height everywhere."""
@@ -87,6 +91,11 @@ class FlatGround:
         return self._top_mm
 
     def min_height_under(
+        self, footprint_local: Polygon | MultiPolygon, position_on_base: tuple[float, float]
+    ) -> float:
+        return self._top_mm
+
+    def max_height_under(
         self, footprint_local: Polygon | MultiPolygon, position_on_base: tuple[float, float]
     ) -> float:
         return self._top_mm
@@ -166,6 +175,14 @@ class GroundHeightLookup:
         offset_x, offset_y = position_on_base
         placed = translate(footprint_local, xoff=offset_x, yoff=offset_y)
         return min(self(x, y) for x, y in self._candidate_points(placed))
+
+    def max_height_under(
+        self, footprint_local: Polygon | MultiPolygon, position_on_base: tuple[float, float]
+    ) -> float:
+        """The highest terrain anywhere under the footprint, exact for the same reason."""
+        offset_x, offset_y = position_on_base
+        placed = translate(footprint_local, xoff=offset_x, yoff=offset_y)
+        return max(self(x, y) for x, y in self._candidate_points(placed))
 
     def _candidate_points(self, footprint: Polygon | MultiPolygon) -> list[tuple[float, float]]:
         cell = self._cell_mm

@@ -29,7 +29,7 @@ MAX_TWIST_DEG = 5.0
 
 # Outlines are rounded to slightly more than the bit's radius, so that the
 # segments standing in for each arc never dip under it.
-_RADIUS_MARGIN_MM = 0.02
+RADIUS_MARGIN_MM = 0.02
 _ARC_SEGMENTS = 16  # per quarter circle
 
 
@@ -79,7 +79,7 @@ def body_outline(footprint_mm: Polygon | MultiPolygon, tool_diameter_mm: float) 
     Used as the part's real footprint, so the STL shows what comes off the
     mill. Outside corners stay sharp.
     """
-    outline = outside_as_milled(footprint_mm, tool_diameter_mm / 2 + _RADIUS_MARGIN_MM)
+    outline = outside_as_milled(footprint_mm, tool_diameter_mm / 2 + RADIUS_MARGIN_MM)
     if isinstance(outline, MultiPolygon):  # the round trip can shed a speck of area
         outline = max(outline.geoms, key=lambda piece: piece.area)
     assert isinstance(outline, Polygon)
@@ -88,7 +88,7 @@ def body_outline(footprint_mm: Polygon | MultiPolygon, tool_diameter_mm: float) 
 
 def has_room_for_bit(body_mm: BaseGeometry, tool_diameter_mm: float) -> bool:
     """True when a pocket under this part could be cut at all."""
-    return not body_mm.buffer(-tool_diameter_mm / 2 - _RADIUS_MARGIN_MM).is_empty
+    return not body_mm.buffer(-tool_diameter_mm / 2 - RADIUS_MARGIN_MM).is_empty
 
 
 def joint_outline(
@@ -107,7 +107,7 @@ def joint_outline(
     outline: Polygon | MultiPolygon = Polygon()
     radius_mm = tool_diameter_mm / 2
     for factor in (1.0, 1.25, 1.5):
-        rounded = pocket_as_milled(body_mm, factor * (radius_mm + _RADIUS_MARGIN_MM))
+        rounded = pocket_as_milled(body_mm, factor * (radius_mm + RADIUS_MARGIN_MM))
         if not isinstance(rounded, Polygon | MultiPolygon) or rounded.is_empty:
             break  # too narrow for this much rounding
         candidates: list[Polygon | MultiPolygon] = [rounded]

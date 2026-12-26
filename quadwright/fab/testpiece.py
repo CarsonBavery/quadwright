@@ -41,7 +41,7 @@ def build_test_piece(kit: Kit) -> TestPiece:
     if kit.fab is None:
         raise ValueError("kit has no fab settings, so there is no bit to plan a test for")
     groups = _choose(kit, kit.fab.tool_diameter_mm / 2)
-    placed, width_mm, depth_mm = _lay_out([parts for parts, _ in groups])
+    placed, width_mm, depth_mm = _lay_out([parts for parts, _ in groups], kit.fab.base_floor_mm)
     questions = {p.id: question for parts, question in groups for p in parts}
     return TestPiece(
         kit=Kit(
@@ -49,8 +49,7 @@ def build_test_piece(kit: Kit) -> TestPiece:
             base_plate=box(0, 0, width_mm, depth_mm),
             parts=placed,
             report={"questions": questions},
-            # Always flat, so it has pockets even if the full kit's terrain base doesn't.
-            fab=replace(kit.fab, pockets_cut=True),
+            fab=kit.fab,
             outputs=("part_stl", "base_stl"),
         ),
         questions=questions,
@@ -120,7 +119,7 @@ def _size(shape: BaseGeometry) -> tuple[float, float]:
     return max_x - min_x, max_y - min_y
 
 
-def _lay_out(groups: list[list[Part]]) -> tuple[list[Part], float, float]:
+def _lay_out(groups: list[list[Part]], base_top_mm: float) -> tuple[list[Part], float, float]:
     """Set groups out in rows. Parts within a group keep their real spacing.
 
     Returns the moved parts and the board's width and depth.
@@ -137,7 +136,13 @@ def _lay_out(groups: list[list[Part]]) -> tuple[list[Part], float, float]:
         if x > MARGIN_MM and x + width > ROW_WIDTH_MM:  # start a new row
             x, y, row_depth = MARGIN_MM, y + row_depth + MARGIN_MM, 0.0
         placed += [
-            replace(p, position_on_base=(at[0] - low_x + x, at[1] - low_y + y))
+            replace(
+                p,
+                position_on_base=(at[0] - low_x + x, at[1] - low_y + y),
+                # The board is flat, even if the kit's own base is terrain.
+                seat_mm=base_top_mm,
+                pad_shape=None,
+            )
             for p, at in zip(group, lows, strict=True)
         ]
         x += width + MARGIN_MM

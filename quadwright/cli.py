@@ -37,6 +37,7 @@ from quadwright.joinery.cut import (
     cut_pockets,
     part_mesh,
 )
+from quadwright.joinery.seating import seat_parts
 from quadwright.joinery.tenons import MissingClearanceError
 from quadwright.mesh.extrude import (
     BASE_PLATE_THICKNESS_MM,
@@ -210,9 +211,8 @@ def build(config: Path = ConfigArg) -> None:
     its integral tenon/dowel boss unioned on (FR-19). base_stl: a
     contoured terrain block when campus.lidar_project is set and cached
     (run `fetch` first), a flat slab with matching pockets cut in
-    otherwise -- a sloped terrain block skips pocket-cutting for now
-    (prints a warning), since there's no flat top to cut a vertical
-    pocket into yet. tier_report: a parts-by-tier summary (FR-12).
+    otherwise. On terrain each part gets a flat landing pad cut into the
+    ground, with its pocket below that (FR-24). tier_report: a parts-by-tier summary (FR-12).
     heightmap: a colorized PNG of the elevation grid -- only possible
     when campus.lidar_project is set (prints a warning and skips
     otherwise, rather than failing the whole build). setup_sheets: a
@@ -297,21 +297,28 @@ def build(config: Path = ConfigArg) -> None:
 
     out_dir = Path("outputs") / cfg.campus.kit_name
 
+    wants_model = "model_glb" in cfg.outputs or "model_png" in cfg.outputs
+    needs_base = "base_stl" in cfg.outputs or wants_model
+    # Needed whatever the outputs are: the ground decides how high each part
+    # sits, and a part that steps down a slope is milled taller (FR-24).
+    terrain_grid: HeightGrid | None = None
+    ground: GroundSurface = FlatGround(BASE_PLATE_THICKNESS_MM)
+    if cfg.campus.lidar_project:
+        terrain_grid = _load_terrain_grid(cfg, scale_mm_per_m, base_outline_m)
+        ground = GroundHeightLookup(
+            terrain_grid,
+            scale_mm_per_m,
+            cfg.scale.vertical_exaggeration,
+            BASE_PLATE_THICKNESS_MM,
+        )
+    parts = seat_parts(parts, ground, cfg.tool.diameter_mm)
+
     if "part_stl" in cfg.outputs:
         parts_dir = out_dir / "parts"
         parts_dir.mkdir(parents=True, exist_ok=True)
         for part in parts:
             part_mesh(part).export(parts_dir / f"{part.id}.stl")
         typer.secho(f"Wrote {len(parts)} part STL(s) to {parts_dir}", fg=typer.colors.GREEN)
-
-    # Loaded once, at most -- building it reads every cached LIDAR tile,
-    # so base_stl and heightmap share one grid instead of each paying
-    # that cost separately.
-    wants_model = "model_glb" in cfg.outputs or "model_png" in cfg.outputs
-    needs_base = "base_stl" in cfg.outputs or wants_model
-    terrain_grid: HeightGrid | None = None
-    if (needs_base or "heightmap" in cfg.outputs) and cfg.campus.lidar_project:
-        terrain_grid = _load_terrain_grid(cfg, scale_mm_per_m, base_outline_m)
 
     report: dict[str, Any] = {
         "building_count": len(buildings),
@@ -323,23 +330,30 @@ def build(config: Path = ConfigArg) -> None:
     base_mesh: trimesh.Trimesh | None = None
     if needs_base:
         base_mesh = _build_base(cfg, base_outline_m, origin_m, scale_mm_per_m, terrain_grid)
-        if terrain_grid is None:
-            base_mesh = cut_pockets(base_mesh, parts, BASE_PLATE_THICKNESS_MM)
-        elif "base_stl" in cfg.outputs:
-            typer.secho(
-                f"{cfg.campus.kit_name}'s base_stl is a contoured terrain block; skipping "
-                "joinery pockets for now (flat bases only).",
-                fg=typer.colors.YELLOW,
-            )
         # FR-22: the blank this campus's base must be cut from -- the 23mm
         # minimum floor plus however much the topography rises above it.
+        # Measured before cutting, since a pad can remove the highest point.
         stock_mm = base_stock_mm(base_mesh)
+        base_mesh = cut_pockets(base_mesh, parts)
         report["base_floor_mm"] = BASE_PLATE_THICKNESS_MM
         report["base_stock_mm"] = round(stock_mm, 2)
         typer.echo(
             f"Base stock: {stock_mm:.1f} mm ({BASE_PLATE_THICKNESS_MM:g} mm floor + "
             f"{stock_mm - BASE_PLATE_THICKNESS_MM:.1f} mm of terrain relief)"
         )
+        # How far down beside a building the bit has to reach. Worth knowing
+        # before cutting: every bit has a limited cutting length.
+        deepest_mm = max(
+            (
+                ground.max_height_under(p.pad_shape, p.position_on_base) - p.seat_mm
+                for p in parts
+                if p.pad_shape is not None
+            ),
+            default=0.0,
+        )
+        report["deepest_pad_mm"] = round(deepest_mm, 2)
+        if deepest_mm > 0:
+            typer.echo(f"Landing pads: cut up to {deepest_mm:.1f} mm down into the slopes")
 
     if "base_stl" in cfg.outputs:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -348,16 +362,6 @@ def build(config: Path = ConfigArg) -> None:
         typer.secho(f"Wrote {base_path}", fg=typer.colors.GREEN)
 
     if wants_model:
-        ground: GroundSurface = (
-            FlatGround(BASE_PLATE_THICKNESS_MM)
-            if terrain_grid is None
-            else GroundHeightLookup(
-                terrain_grid,
-                scale_mm_per_m,
-                cfg.scale.vertical_exaggeration,
-                BASE_PLATE_THICKNESS_MM,
-            )
-        )
         placed = place_buildings(kit_buildings, footprints_mm, heights_mm, parts, ground)
         scene = build_campus_scene(base_mesh, placed)
         if "model_glb" in cfg.outputs:
@@ -407,9 +411,6 @@ def build(config: Path = ConfigArg) -> None:
             base_floor_mm=BASE_PLATE_THICKNESS_MM,
             pocket_depth_mm=POCKET_DEPTH_MM,
             dowel_diameter_mm=DOWEL_DIAMETER_MM,
-            # Asks the config, not terrain_grid: that is only loaded when an
-            # output needs it, but a LIDAR campus never gets pockets.
-            pockets_cut=cfg.campus.lidar_project is None,
         ),
         outputs=tuple(cfg.outputs),
     )
@@ -566,7 +567,7 @@ def testpiece(config: Path = ConfigArg) -> None:
     for part in kit.parts:
         part_mesh(part).export(parts_dir / f"{part.id}.stl")
     base = build_base_plate(kit.base_plate, BASE_PLATE_THICKNESS_MM)
-    cut_pockets(base, kit.parts, BASE_PLATE_THICKNESS_MM).export(out_dir / "base.stl")
+    cut_pockets(base, kit.parts).export(out_dir / "base.stl")
     render_layout(kit, out_dir / "layout.png")
     (out_dir / "cut_sheet.txt").write_text(
         build_cut_sheet(piece, cfg.materials.base), encoding="utf-8"

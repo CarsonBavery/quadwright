@@ -355,7 +355,7 @@ def test_fr26_check_asks_for_a_rebuild_when_kit_json_is_old(tmp_path, monkeypatc
     assert "build` again" in result.output.replace("\n", " ")
 
 
-def test_fr26_a_terrain_base_fails_the_check_for_having_no_pockets(tmp_path, monkeypatch):
+def test_fr26_a_terrain_base_smaller_than_the_outline_fails_the_check(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     _cache_fixture_buildings(tmp_path)
     _write_species_config(tmp_path)
@@ -373,7 +373,6 @@ def test_fr26_a_terrain_base_fails_the_check_for_having_no_pockets(tmp_path, mon
 
     assert result.exit_code == 0, result.output
     report = (tmp_path / "outputs" / "example-university" / "check_report.txt").read_text()
-    assert "no-pockets" in report
     assert "base-too-small" in report
 
 
@@ -411,9 +410,9 @@ def test_fr28_district_base_follows_its_buildings(tmp_path, monkeypatch, terrain
     assert width <= 450.01 and depth <= 300.01
     kit = load_kit(tmp_path / "data" / "interim" / "example-university-core" / "kit.json")
     assert kit.base_plate.area < 0.99 * width * depth  # rounded corners, not a rectangle
-    report = (out_dir / "check_report.txt").read_text()
-    for rule in ("off-base", "base-too-small", "stl-not-solid"):
-        assert rule not in report
+    # Joints and all, on a slope as well as on a flat base (FR-24).
+    assert "Check passed" in result.output, (out_dir / "check_report.txt").read_text()
+    assert ("Landing pads" in result.output) is terrain
 
 
 def test_fr28_empty_focus_area_fails_with_a_reason(tmp_path, monkeypatch):

@@ -155,10 +155,10 @@ def test_fr26_load_kit_gives_back_exactly_what_was_written(tmp_path):
         parts=[
             _part(joint=tenon, setups=(Setup(index=0, face_up="top"),)),
             _part(id="part-0001", joint=dowels, tier=Tier.HERO),
-            _part(id="part-0002"),
+            _part(id="part-0002", seat_mm=25.5, pad_shape=BASE_PLATE),
         ],
         report={"building_count": 3},
-        fab=FabSpec(3.175, "flat_end_mill", 0.4, 1.5, 23.0, 2.0, 3.0, True),
+        fab=FabSpec(3.175, "flat_end_mill", 0.4, 1.5, 23.0, 2.0, 3.0),
         outputs=("part_stl",),
     )
 

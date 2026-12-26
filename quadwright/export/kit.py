@@ -19,7 +19,8 @@ from quadwright.model import FabSpec, Joint, Kit, Part, Setup, Tier
 # Raise this whenever a change here would make an older kit.json unreadable
 # or misleading. Files from before versions existed have no such key.
 # 2: joints carry pocket_shape, since it is no longer the part's footprint.
-SCHEMA_VERSION = 2
+# 3: parts carry seat_mm and pad_shape, for sloping ground.
+SCHEMA_VERSION = 3
 
 
 class KitVersionError(ValueError):
@@ -63,6 +64,7 @@ def _part_from_dict(data: dict[str, Any]) -> Part:
             "footprint_local": shape(data["footprint_local"]),
             "tier": Tier[data["tier"]],
             "position_on_base": tuple(data["position_on_base"]),
+            "pad_shape": shape(data["pad_shape"]) if data["pad_shape"] is not None else None,
             "joint": _joint_from_dict(data["joint"]) if data["joint"] is not None else None,
             "setups": tuple(Setup(**s) for s in data["setups"]),
         }
@@ -105,6 +107,8 @@ def _part_to_dict(part: Part) -> dict[str, Any]:
         "grain_axis": part.grain_axis,
         "joint": _joint_to_dict(part.joint) if part.joint is not None else None,
         "setups": [_setup_to_dict(s) for s in part.setups],
+        "seat_mm": part.seat_mm,
+        "pad_shape": mapping(part.pad_shape) if part.pad_shape is not None else None,
     }
 
 

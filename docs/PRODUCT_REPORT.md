@@ -4,8 +4,8 @@ Written 2026-12-26 against `8a3c633`, the tip of the open PR stack (#39 to #42),
 because `main` is four PRs behind the real state of the work.
 
 Since then: the check (step 1), district kits (step 3), joints that fit (step 4), files
-for the first test cut (step 5, `quadwright testpiece`; not cut yet), and terrain
-fixes B1 and B2 are done. The numbers below describe the kits before that work.
+for the first test cut (step 5, `quadwright testpiece`; not cut yet), terrain joinery
+(step 6), and terrain fixes B1 and B2 are done. The numbers below describe the kits before that work.
 
 ## Summary
 

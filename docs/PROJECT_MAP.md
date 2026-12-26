@@ -78,7 +78,7 @@ then cut to it. `HeightGrid` values sit *on* grid points, not in cell corners.
 | `resolve/lidar_heights.py` (#34) | LoD1 heights from LAS class 6 | `measure_building_heights` (roof p70 - ground p5 in a 0.5-4 m ring), `apply_lidar_heights` (replaces only `levels`/`default`), `_PointsSortedByX` | `tests/resolve/test_lidar_heights.py` |
 | `mesh/scale.py` | m -> mm | `compute_scale_mm_per_m` (min of the two axis factors), `to_model_mm`, `scale_buildings` | `tests/mesh/test_scale.py` |
 | `mesh/extrude.py` | flat boxes, no booleans (ADR-0004) | `extrude_box` (simplifies at `_SIMPLIFY_MM` 0.001 first; handles MultiPolygon by concatenation), `build_base_plate`, `base_stock_mm` (blank thickness = top z, FR-22), `BASE_PLATE_THICKNESS_MM` | `tests/mesh/test_extrude.py` |
-| `mesh/terrain.py` | terrain solid + seating | `build_terrain_plate`, `clip_to_outline`, `GroundSurface` protocol, `FlatGround`, `GroundHeightLookup` (exact triangle interp, `min_height_under`) | `tests/mesh/test_terrain.py` |
+| `mesh/terrain.py` | terrain solid + seating | `build_terrain_plate`, `clip_to_outline`, `GroundSurface` protocol, `FlatGround`, `GroundHeightLookup` (exact triangle interp, `min_height_under`, `max_height_under`) | `tests/mesh/test_terrain.py` |
 | `parts/merge.py` | buildings -> Parts (ADR-0006) | `group_nearby_buildings` (flood fill, gap <= `tiers.merge_gap_mm` in model mm), `group_footprint` (closing + bridges -> always one Polygon), `narrower_than_tool` (dropped; CLI lists them as buildings in no part), `build_parts` | `tests/parts/test_merge.py` |
 | `parts/district.py` | campus-shaped district bases (ADR-0007) | `select_district`, `District`, `outline_around`, `OUTLINE_REACH_MM` | `tests/parts/test_district.py` |
 | `parts/tiers.py` | tier rule | `assign_tier`: override > height > rotate threshold -> ROTATED; narrow side < merge threshold -> MERGE; else BLOCK | `tests/parts/test_tiers.py` |
@@ -86,7 +86,8 @@ then cut to it. `HeightGrid` values sit *on* grid points, not in cell corners.
 | `parts/report.py` / `sheets.py` | text outputs | `build_tier_report` (+ skipped buildings section), `build_setup_sheets` | `tests/parts/test_report.py`, `test_sheets.py` |
 | `joinery/tenons.py` | joint *decision* | `build_joint`, `MissingClearanceError`, `_needs_dowel_fallback`, `_pins_fit` (dowels only if both holes fit and the bit can cut them; else tenon), `DOWEL_FALLBACK_BELOW_TOOL_DIAMETERS`, `_dowel_points` (#36) | `tests/joinery/test_tenons.py` |
 | `joinery/milling.py` | what a round bit leaves (FR-25, ADR-0008) | `pocket_as_milled` (opening), `outside_as_milled` (closing), `body_outline`, `joint_outline` (shared by pocket and tenon), `tenon_fits`, `has_room_for_bit`, `can_twist`, `TOLERANCE_MM`, `MAX_TWIST_DEG` | `tests/joinery/test_milling.py` |
-| `joinery/cut.py` | joint *geometry* (the only booleans besides coupon) | `boss_for_joint`, `pocket_cutter_for_part`, `part_mesh`, `cut_pockets`, `placed_pocket`, `POCKET_DEPTH_MM`, `DOWEL_DIAMETER_MM`, `_OVERSHOOT_MM` | `tests/joinery/test_cut.py` |
+| `joinery/seating.py` | flat landing pads on terrain (FR-24, ADR-0009) | `seat_parts` (sets `Part.seat_mm`, `pad_shape`), `placed_body`, `apron_mm`, `MIN_WALL_MM` | `tests/joinery/test_seating.py` |
+| `joinery/cut.py` | joint *geometry* (the only booleans besides coupon) | `boss_for_joint`, `pocket_cutter_for_part`, `part_mesh`, `cut_pockets`, `pad_cutter_for_part`, `placed_pocket`, `POCKET_DEPTH_MM`, `DOWEL_DIAMETER_MM`, `_OVERSHOOT_MM` | `tests/joinery/test_cut.py` |
 | `fab/coupon.py` | clearance test piece | `build_coupon`, `build_manifest`, `DEFAULT_CLEARANCES_MM` | `tests/fab/test_coupon.py` |
 | `fab/testpiece.py` | trial cut from a kit's riskiest parts (FR-34) | `build_test_piece`, `TestPiece`, `build_cut_sheet`, `MAX_PART_SIDE_MM`, `ROW_WIDTH_MM`, `MARGIN_MM` | `tests/fab/test_testpiece.py` |
 | `check/rules.py` | manufacturability rules (FR-26) | `check_kit`, `Finding`, `THIN_WALL_MM`, `MIN_SUPPORT_SHARE` | `tests/check/test_rules.py` |
@@ -110,6 +111,7 @@ classifier planned, `pip install -e ".[ml]"` adds scikit-learn).
 | `_CLOSING_MARGIN_MM` | 0.01 | `parts/merge.py` |
 | `ROOF_PERCENTILE` / `GROUND_PERCENTILE` | 70 / 5 | `resolve/lidar_heights.py` |
 | `MIN_ROOF_POINTS` / `MIN_RELATIVE_DENSITY` | 10 / 0.5 | `resolve/lidar_heights.py` |
+| `MIN_WALL_MM` | 1.0 (placeholder: ground kept beside a pad) | `joinery/seating.py` |
 | `THIN_WALL_MM` / `MIN_SUPPORT_SHARE` / `MAX_TWIST_DEG` | 1.0 / 0.5 / 5 (placeholders, warnings only) | `check/rules.py`, `joinery/milling.py` |
 | `campus.focus.rim_mm` / `OUTLINE_REACH_MM` | 10 / 20 (looks, not measured) | campus YAML / `parts/district.py` |
 | terrain cell size | `tool.diameter_mm / scale_mm_per_m` (~22 m at UNC) | `cli._load_terrain_grid` |
@@ -131,9 +133,7 @@ cache. Tests never touch the network: fixtures are
 ## Known gaps (see docs/ROADMAP.md)
 
 - 123 of UNC's 286 buildings drop out at whole-campus scale (no room for a ~22 m wide bit).
-- Terrain bases get no pockets (`build` warns and skips), so the real campuses have no joinery.
-- Parts are seated at `min_height_under` and sink into slopes. There is no flat landing pad.
-- District kits pass `quadwright check` only on flat bases; terrain bases fail it for having no pockets.
+- Terrain joinery has only been run on made-up hills, not real LIDAR. Low buildings on steep ground can be lower than the hill beside them (`buried` warnings).
 - Small parts with near-round tenons can twist in their pockets (`can-twist` warnings).
 - Every roof is flat. `roofs.engine` and `RoofShape` are unused. `Part.grain_axis`/`rotation_deg` are never set.
 - Only `check` reads `kit.json`. Exporters still use the Parts `cli.build` holds in memory.
