@@ -452,3 +452,16 @@ def test_fr34_testpiece_without_a_build_says_to_build_first(tmp_path, monkeypatc
     result = runner.invoke(app, ["testpiece", _config_with_outputs(tmp_path, ["part_stl"])])
     assert result.exit_code == 1
     assert "quadwright build" in result.output
+
+
+def test_fr35_fr36_build_writes_the_assembly_map_and_credits(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+
+    result = runner.invoke(app, ["build", _config_with_outputs(tmp_path, ["assembly_map"])])
+
+    assert result.exit_code == 0, result.output
+    out_dir = tmp_path / "outputs" / "example-university"
+    assert (out_dir / "assembly_map.pdf").read_bytes().startswith(b"%PDF")
+    assert "OpenStreetMap" in (out_dir / "CREDITS.txt").read_text(encoding="utf-8")

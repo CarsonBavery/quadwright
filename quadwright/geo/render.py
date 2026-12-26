@@ -13,6 +13,7 @@ import trimesh
 from shapely.affinity import translate
 from shapely.geometry.base import BaseGeometry
 
+from quadwright.export.credits import LIDAR_CREDIT, OSM_CREDIT
 from quadwright.geo.raster import rasterize, view_axes
 from quadwright.joinery.cut import placed_pocket
 from quadwright.model import Building, Kit
@@ -33,6 +34,7 @@ def render_footprints(buildings: list[Building], out_path: str | Path) -> None:
     ax.set_xlabel("x (m)")
     ax.set_ylabel("y (m)")
     ax.set_title(f"{len(buildings)} building footprint(s)")
+    fig.text(0.01, 0.01, OSM_CREDIT, fontsize=6)
     fig.savefig(out_path)
     plt.close(fig)
 
@@ -65,6 +67,7 @@ def render_layout(kit: Kit, out_path: str | Path) -> None:
     ax.set_xlabel("mm")
     ax.set_ylabel("mm")
     ax.set_title(f"{kit.campus}, from above (dashed: pocket under the part)")
+    fig.text(0.01, 0.01, OSM_CREDIT, fontsize=8)
     fig.savefig(out_path)
     plt.close(fig)
 
@@ -83,6 +86,7 @@ def render_heightmap(grid: HeightGrid, out_path: str | Path) -> None:
     ax.set_ylabel("y (grid cells)")
     low, high = grid.heights_m.min(), grid.heights_m.max()
     ax.set_title(f"Elevation: {low:.0f}-{high:.0f}m ({grid.cell_size_m:.1f}m/cell)")
+    fig.text(0.01, 0.01, LIDAR_CREDIT, fontsize=6)
     fig.savefig(out_path)
     plt.close(fig)
 
@@ -137,6 +141,7 @@ def render_model(scene: trimesh.Scene, out_path: str | Path, title: str = "") ->
 
     if title:
         fig.suptitle(title)
+    fig.text(0.13, 0.08, OSM_CREDIT, fontsize=8)
     fig.savefig(out_path, bbox_inches="tight")
     plt.close(fig)
 

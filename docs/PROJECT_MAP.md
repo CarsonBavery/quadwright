@@ -90,6 +90,8 @@ then cut to it. `HeightGrid` values sit *on* grid points, not in cell corners.
 | `joinery/seating.py` | flat landing pads on terrain (FR-24, ADR-0009) | `seat_parts` (sets `Part.seat_mm`, `pad_shape`), `placed_body`, `apron_mm`, `MIN_WALL_MM` | `tests/joinery/test_seating.py` |
 | `joinery/cut.py` | joint *geometry* (the only booleans besides coupon) | `boss_for_joint`, `pocket_cutter_for_part`, `part_mesh`, `cut_pockets`, `pad_cutter_for_part`, `placed_pocket`, `POCKET_DEPTH_MM`, `DOWEL_DIAMETER_MM`, `_OVERSHOOT_MM` | `tests/joinery/test_cut.py` |
 | `fab/coupon.py` | clearance test piece | `build_coupon`, `build_manifest`, `DEFAULT_CLEARANCES_MM` | `tests/fab/test_coupon.py` |
+| `export/assembly_map.py` | printable map of which part goes where (FR-35) | `write_assembly_map`, `part_list`, `part_number`, `number_spot` | `tests/export/test_assembly_map.py` |
+| `export/credits.py` | map data credit (FR-36); on every picture, in the `.glb` and `CREDITS.txt` | `OSM_CREDIT`, `LIDAR_CREDIT`, `credit_line`, `build_credits` | `tests/export/test_credits.py` |
 | `fab/testpiece.py` | trial cut from a kit's riskiest parts (FR-34) | `build_test_piece`, `TestPiece`, `build_cut_sheet`, `MAX_PART_SIDE_MM`, `ROW_WIDTH_MM`, `MARGIN_MM` | `tests/fab/test_testpiece.py` |
 | `check/rules.py` | manufacturability rules (FR-26) | `check_kit`, `Finding`, `THIN_WALL_MM`, `MIN_SUPPORT_SHARE` | `tests/check/test_rules.py` |
 | `check/report.py` | check_report.txt | `summarize`, `build_check_report` | `tests/check/test_report.py` |

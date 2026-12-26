@@ -108,3 +108,11 @@ def test_fr24_a_building_stands_on_its_part_s_pad_with_its_roof_unmoved():
     part = Part("p", ("b",), box(0, 0, 6, 5), 17.0, Tier.BLOCK, (2.0, 0.0), seat_mm=8.0)
     mesh = seat_building(box(2, 0, 8, 5), 15.0, _ramp_ground(), part)
     assert mesh.bounds[:, 2].tolist() == pytest.approx([8.0, 25.0])
+
+
+def test_fr36_glb_carries_the_map_data_credit(tmp_path):
+    scene = build_campus_scene(trimesh.creation.box((10, 10, 2)), [])
+    data = write_glb(scene, tmp_path / "model.glb").read_bytes()
+    assert "OpenStreetMap contributors" in data.decode("utf-8", errors="ignore").replace(
+        "\\u00a9", "©"
+    )
