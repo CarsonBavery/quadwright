@@ -80,7 +80,7 @@ limit, tenon depth, and what to do about twisting parts.
 
 ### M20 Repeatability harness (FR-27)
 - **CI:** an end-to-end test on a fixture mini-campus (`tests/fixtures/` geojson plus synthetic LAS written in-test, as `test_lidar` already does) through `build` and then `check`, asserting zero errors.
-- **Local:** `scripts/regress.ps1` rebuilds every cached real campus and diffs a metrics table (parts, check errors, % measured heights, detail stats) against the last run, so a change that makes UNC worse is caught before merging.
+- **Done, `scripts/regress.sh` / `.ps1`:** rebuilds every downloaded campus and compares buildings, parts, check errors, warnings and stock with the last run, so a change that makes UNC worse is caught before merging. Still to add: % measured heights.
 
 **Done with Phase 1 when:** unc-charlotte and uw-madison both build with zero check errors.
 
