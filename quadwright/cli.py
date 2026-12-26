@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import trimesh
@@ -44,7 +45,12 @@ from quadwright.mesh.extrude import (
     base_stock_mm,
     build_base_plate,
 )
-from quadwright.mesh.scale import compute_scale_mm_per_m, scale_buildings, to_model_mm
+from quadwright.mesh.scale import (
+    compute_scale_mm_per_m,
+    resolvable_m,
+    scale_buildings,
+    to_model_mm,
+)
 from quadwright.mesh.terrain import (
     FlatGround,
     GroundHeightLookup,
@@ -53,8 +59,8 @@ from quadwright.mesh.terrain import (
     clip_to_outline,
 )
 from quadwright.model import Building, FabSpec, Kit
-from quadwright.parts.district import select_district
-from quadwright.parts.merge import build_parts
+from quadwright.parts.district import District, select_district
+from quadwright.parts.merge import build_parts, too_narrow
 from quadwright.parts.report import build_tier_report
 from quadwright.parts.sheets import build_setup_sheets
 from quadwright.resolve.lidar_heights import apply_lidar_heights, measure_building_heights
@@ -173,13 +179,15 @@ def preview(config: Path = ConfigArg) -> None:
 
 @app.command()
 def audit(config: Path = ConfigArg) -> None:
-    """Report height data quality: how many buildings got a real value vs. the campus default.
+    """Report what a kit can show at its scale, and how good its height data is.
 
-    Roof auditing isn't here yet -- roof shape resolution doesn't exist
-    yet either (every building is still a flat-topped box).
+    (FR-11, FR-28.) Roof auditing isn't here yet -- roof shape resolution
+    doesn't exist yet either (every building is still a flat-topped box).
     """
     cfg = load_config(config)
-    buildings = _load_campus_buildings(cfg, config)
+    layout = _lay_out(cfg, _load_campus_buildings(cfg, config))
+    buildings = layout.buildings
+    _report_detail(cfg, layout)
 
     by_source = Counter(b.height_source for b in buildings)
     typer.echo(f"Height sources ({len(buildings)} buildings):")
@@ -199,6 +207,26 @@ def audit(config: Path = ConfigArg) -> None:
         )
         for name in defaulted_named:
             typer.echo(f"  {name}")
+
+
+def _report_detail(cfg: CampusConfig, layout: District) -> None:
+    """Say what is too small to cut, so nobody has to find out from a finished build."""
+    bit_mm, scale_mm_per_m = cfg.tool.diameter_mm, layout.scale_mm_per_m
+    origin_m = (layout.outline_m.bounds[0], layout.outline_m.bounds[1])
+    footprints_mm, heights_mm = scale_buildings(
+        layout.buildings, origin_m, scale_mm_per_m, cfg.scale.vertical_exaggeration
+    )
+    typer.echo(f"Detail at 1:{1000 / scale_mm_per_m:.0f} with a {bit_mm:g} mm bit:")
+    typer.echo(
+        f"  narrowest gap or building it can cut: {resolvable_m(scale_mm_per_m, bit_mm):.1f} m"
+    )
+    narrow = too_narrow(layout.buildings, footprints_mm, bit_mm, cfg.tiers)
+    typer.echo(f"  buildings too narrow to mill:         {len(narrow)} of {len(layout.buildings)}")
+    if heights_mm:
+        typer.echo(f"  typical building height:              {median(heights_mm.values()):.1f} mm")
+    if cfg.campus.focus is not None:
+        typer.echo(f"  left out of the district:             {len(layout.left_out)}")
+    typer.echo()
 
 
 @app.command()
@@ -230,24 +258,10 @@ def build(config: Path = ConfigArg) -> None:
     """
     cfg = load_config(config)
     buildings = _load_campus_buildings(cfg, config)
-    left_out: list[Building] = []
-    neighbors: list[Building] = []
+    layout = _lay_out(cfg, buildings)
+    buildings, left_out, neighbors = layout.buildings, layout.left_out, layout.neighbors
+    base_outline_m, scale_mm_per_m = layout.outline_m, layout.scale_mm_per_m
     if cfg.campus.focus is not None:
-        try:
-            district = select_district(
-                buildings,
-                focus_area_local(cfg.campus.focus.bbox, cfg.campus.bbox),
-                cfg.scale,
-                cfg.campus.focus.rim_mm,
-                cfg.tool.diameter_mm,
-                cfg.tiers,
-            )
-        except ValueError as exc:
-            typer.secho(f"{cfg.campus.kit_name}: {exc}.", fg=typer.colors.RED, err=True)
-            raise typer.Exit(code=1) from exc
-        buildings = district.buildings
-        left_out, neighbors = district.left_out, district.neighbors
-        base_outline_m, scale_mm_per_m = district.outline_m, district.scale_mm_per_m
         typer.echo(f"District {cfg.campus.focus.name}: 1:{1000 / scale_mm_per_m:.0f}")
         for missing, why in (
             (left_out, "too small to mill, or too far from the rest"),
@@ -258,10 +272,6 @@ def build(config: Path = ConfigArg) -> None:
                 typer.secho(
                     f"Not in the kit, {why} ({len(missing)}): {names}", fg=typer.colors.YELLOW
                 )
-    else:
-        base_outline_m = campus_bbox_local(cfg.campus.bbox)
-        min_x_m, min_y_m, max_x_m, max_y_m = base_outline_m.bounds
-        scale_mm_per_m = compute_scale_mm_per_m(cfg.scale, max_x_m - min_x_m, max_y_m - min_y_m)
     origin_m = (base_outline_m.bounds[0], base_outline_m.bounds[1])
 
     footprints_mm, heights_mm = scale_buildings(
@@ -423,6 +433,27 @@ def build(config: Path = ConfigArg) -> None:
     # the build would block the work of fixing that. `quadwright check`
     # does exit non-zero, for scripts that want a gate.
     _run_check(load_kit(kit_path), out_dir)
+
+
+def _lay_out(cfg: CampusConfig, buildings: list[Building]) -> District:
+    """Which buildings are in this kit, its base outline and its scale: a district or the campus."""
+    if cfg.campus.focus is not None:
+        try:
+            return select_district(
+                buildings,
+                focus_area_local(cfg.campus.focus.bbox, cfg.campus.bbox),
+                cfg.scale,
+                cfg.campus.focus.rim_mm,
+                cfg.tool.diameter_mm,
+                cfg.tiers,
+            )
+        except ValueError as exc:
+            typer.secho(f"{cfg.campus.kit_name}: {exc}.", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from exc
+    outline_m = campus_bbox_local(cfg.campus.bbox)
+    min_x_m, min_y_m, max_x_m, max_y_m = outline_m.bounds
+    scale_mm_per_m = compute_scale_mm_per_m(cfg.scale, max_x_m - min_x_m, max_y_m - min_y_m)
+    return District(buildings, outline_m, scale_mm_per_m, left_out=[], neighbors=[])
 
 
 def _kit_path(cfg: CampusConfig) -> Path:

@@ -139,6 +139,26 @@ def test_fr11_audit_lists_named_buildings_with_a_defaulted_height(tmp_path, monk
     assert "Mystery Hall" in result.output
 
 
+@pytest.mark.parametrize(
+    "focus", [None, {"name": "core", "bbox": [-79.999, 35.001, -79.991, 35.007]}]
+)
+def test_fr28_audit_says_what_the_bit_can_show(tmp_path, monkeypatch, focus):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    if focus is not None:
+        data["campus"]["focus"] = focus
+    config = tmp_path / "audited.yaml"
+    config.write_text(yaml.safe_dump(data))
+
+    result = runner.invoke(app, ["audit", str(config)])
+
+    assert result.exit_code == 0, result.output
+    assert "Detail at 1:" in result.output
+    assert "buildings too narrow to mill:         0 of" in result.output
+    assert ("left out of the district" in result.output) == (focus is not None)
+
+
 def test_fr18_build_fails_with_a_hint_when_clearance_is_missing(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     _cache_fixture_buildings(tmp_path)

@@ -11,6 +11,7 @@ from quadwright.parts.merge import (
     group_footprint,
     group_nearby_buildings,
     narrower_than_tool,
+    too_narrow,
 )
 
 # Fixture value, not a fabrication claim -- these tests check build_parts'
@@ -241,6 +242,21 @@ def test_fr23_build_parts_drops_parts_narrower_than_the_tool():
 
     assert [p.building_ids for p in parts] == [("way/2",)]
     assert parts[0].id == "part-0000"  # numbered after dropping
+
+
+def test_fr23_too_narrow_lists_exactly_what_build_parts_leaves_out():
+    hall = _square("way/1", 0, 0)
+    shed = _square("way/2", 50, 0, size=2.0)
+    porch = _square("way/3", 10, 0, size=2.0)  # tiny, but on the hall's wall
+    buildings = [hall, shed, porch]
+    footprints, heights = _footprints(buildings), {b.osm_id: 10.0 for b in buildings}
+    parts = build_parts(
+        buildings, footprints, heights, 3.175, TIERS, clearance_mm=TEST_CLEARANCE_MM
+    )
+    kept = {i for part in parts for i in part.building_ids}
+    narrow = too_narrow(buildings, footprints, 3.175, TIERS)
+    assert [b.osm_id for b in narrow] == ["way/2"]
+    assert kept == {"way/1", "way/3"}
 
 
 def test_fr23_build_parts_keeps_a_tiny_building_that_shares_a_wall():

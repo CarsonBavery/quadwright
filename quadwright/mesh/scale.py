@@ -25,16 +25,11 @@ def compute_scale_mm_per_m(scale: Scale, bbox_width_m: float, bbox_height_m: flo
     that exactly one of `scale.ratio` / `scale.target_size_mm` is set (see
     quadwright.config.Scale), so you only need to handle those two cases.
 
-    TODO(you): implement the scale math:
-    - If `scale.ratio` is set (e.g. 2500 means "1:2500"), it's direct:
-      1 real meter -> 1000 / ratio model millimeters.
-    - If `scale.target_size_mm` is set instead, the whole campus must fit
-      inside that (width_mm, height_mm) box. Scaling width and height by
-      *different* factors would stretch every building out of shape, so
-      pick one uniform factor -- and decide how to pick it so the campus
-      still fits both dimensions of the target box. (Hint: compute what
-      factor each dimension alone would allow, then think about which of
-      the two keeps you inside the box.)
+    - `scale.ratio` (2500 means "1:2500") is direct: 1 real meter becomes
+      1000 / ratio model millimeters.
+    - `scale.target_size_mm` is a box the whole campus must fit inside.
+      Scaling width and height by different factors would stretch every
+      building, so the smaller of the two that would fit is used for both.
 
     `vertical_exaggeration` does NOT belong here -- that only scales
     height, applied separately where height_mm gets computed.
@@ -46,6 +41,16 @@ def compute_scale_mm_per_m(scale: Scale, bbox_width_m: float, bbox_height_m: flo
     width_limited_factor = target_width_mm / bbox_width_m
     height_limited_factor = target_height_mm / bbox_height_m
     return min(width_limited_factor, height_limited_factor)
+
+
+def resolvable_m(scale_mm_per_m: float, tool_diameter_mm: float) -> float:
+    """The width in real meters of the narrowest thing this bit can cut into (FR-28).
+
+    An alley, courtyard or notch narrower than this can't be cut at all,
+    since the bit doesn't fit in it, and a building this narrow has no room
+    for a pocket. The detail budget in docs/ROADMAP.md is built on it.
+    """
+    return tool_diameter_mm / scale_mm_per_m
 
 
 def to_model_mm(
