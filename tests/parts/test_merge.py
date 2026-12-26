@@ -260,3 +260,20 @@ def test_fr23_build_parts_keeps_a_tiny_building_that_shares_a_wall():
 
     assert len(parts) == 1
     assert set(parts[0].building_ids) == {"way/1", "way/2"}
+
+
+def test_fr07_a_landmark_s_override_counts_wherever_it_is_in_the_group():
+    # B10: only the group's first named building used to be looked up.
+    annex = _square("way/1", 0, 0, name="Annex")
+    chapel = _square("way/2", 10, 0, name="Chapel")
+    tower = _square("way/3", 20, 0, name="Tower")
+    group = [annex, chapel, tower]
+    [part] = build_parts(
+        group,
+        _footprints(group),
+        {b.osm_id: 10.0 for b in group},
+        3.175,
+        Tiers(overrides={"Chapel": 1, "Tower": 3}),
+        clearance_mm=TEST_CLEARANCE_MM,
+    )
+    assert part.tier is Tier.HERO

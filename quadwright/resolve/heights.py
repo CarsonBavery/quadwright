@@ -7,6 +7,7 @@ height model ships unless it beats this baseline on unseen campuses.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from quadwright.config import Heights
@@ -23,21 +24,10 @@ def resolve_height(
     used to look up `heights.overrides` (keyed by name -- see
     configs/campuses/*.yaml, e.g. `heights.overrides: {"Old Main": 28}`).
 
-    TODO(you): implement the precedence. Return (height_m, source) where
-    source is "override", "tag", "levels", or "default" (see HeightSource
-    in quadwright/model.py).
-
-    Things to weigh:
-    - Should a config override win even over an explicit OSM height tag,
-      or should real OSM data win when it's present? There's no one
-      right answer -- pick one and the test names (test_fr05_*) will
-      tell you if your reasoning matches what the test fixtures expect.
-    - The OSM `height` tag is a string and sometimes has a unit suffix
-      ("12.5 m"). Use `_parse_height_tag` below -- it's already handled,
-      and returns None for anything it can't parse as plain meters.
-    - `building:levels` is a *count* of floors, not meters -- multiply
-      by `heights.meters_per_level` to convert.
-    - If nothing above applies, fall back to `heights.default_m`.
+    Most trusted first: a config override (someone corrected the data by
+    hand), the OSM `height` tag, `building:levels` times
+    `heights.meters_per_level`, then `heights.default_m`. A tag that isn't a
+    usable height, such as "~15", "nan" or "-5", counts as missing.
     """
     if name is not None and name in heights.overrides:
         return heights.overrides[name], "override"
@@ -50,10 +40,7 @@ def resolve_height(
 
     levels_tag = tags.get("building:levels")
     if levels_tag is not None:
-        try:
-            levels = float(levels_tag)
-        except ValueError:
-            levels = None
+        levels = _positive_number(levels_tag)
         if levels is not None:
             return levels * heights.meters_per_level, "levels"
 
@@ -70,8 +57,17 @@ def _parse_height_tag(value: Any) -> float | None:
     """
     if not isinstance(value, str):
         return None
-    text = value.strip().removesuffix("m").strip()
+    return _positive_number(value.strip().removesuffix("m"))
+
+
+def _positive_number(value: Any) -> float | None:
+    """`value` as a number a building could really have, or None.
+
+    float() also accepts "nan", "inf" and "-5". A zero height can't be
+    extruded either, and one bad tag would then stop the whole build.
+    """
     try:
-        return float(text)
-    except ValueError:
+        number = float(value)
+    except (TypeError, ValueError):
         return None
+    return number if math.isfinite(number) and number > 0 else None

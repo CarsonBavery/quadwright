@@ -6,7 +6,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from quadwright.config import Tiers, load_config, load_species_config
+from quadwright.config import Tiers, UnknownSpeciesError, load_config, load_species_config
 
 EXAMPLE = Path(__file__).parents[1] / "configs" / "campuses" / "example-university.yaml"
 SPECIES_DIR = Path(__file__).parents[1] / "configs" / "species"
@@ -130,3 +130,22 @@ def test_fr28_unc_core_shares_the_campus_data_but_not_its_outputs():
         whole.lidar_project,
     )
     assert core.kit_name != whole.kit_name
+
+
+@pytest.mark.parametrize("height", [0, -3, float("nan"), float("inf")])
+def test_fr05_rejects_impossible_height_overrides(tmp_path, example_data, height):
+    example_data["heights"]["overrides"] = {"Old Main": height}
+    with pytest.raises(ValidationError):
+        load_config(_write(tmp_path, example_data))
+
+
+def test_fr01_rejects_the_ml_roof_engine_until_it_exists(tmp_path, example_data):
+    example_data["roofs"]["engine"] = "ml"
+    with pytest.raises(ValidationError, match="isn't built yet"):
+        load_config(_write(tmp_path, example_data))
+
+
+def test_fr17_unknown_species_names_the_known_ones(tmp_path):
+    (tmp_path / "oak.yaml").write_text("species: oak")
+    with pytest.raises(UnknownSpeciesError, match="known woods: oak"):
+        load_species_config("teak", tmp_path)

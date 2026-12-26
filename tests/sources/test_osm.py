@@ -2,6 +2,7 @@
 
 import geopandas as gpd
 import pandas as pd
+import pytest
 from shapely.geometry import Polygon
 
 from quadwright.config import CampusArea
@@ -113,3 +114,38 @@ def test_fr09_second_boundary_fetch_is_a_cache_hit(tmp_path, monkeypatch):
     osm.fetch_campus_boundary(AREA_WITH_BOUNDARY, cache_dir=tmp_path)
 
     assert len(calls) == 1  # second call must not hit the (mocked) network again
+
+
+def test_fr02_a_new_bbox_is_downloaded_again(tmp_path, monkeypatch):
+    # B7: the cache used to be reused whatever area it was for.
+    calls = _patch_features_from_bbox(monkeypatch)
+    osm.fetch_buildings(AREA, cache_dir=tmp_path)
+    moved = AREA.model_copy(update={"bbox": (-79.0, 35.0, -78.99, 35.008)})
+
+    with pytest.raises(osm.StaleCacheError, match="different campus.bbox"):
+        osm.cached_buildings(moved, cache_dir=tmp_path)
+    osm.fetch_buildings(moved, cache_dir=tmp_path)
+
+    assert len(calls) == 2
+    assert osm.cached_buildings(moved, cache_dir=tmp_path) is not None
+
+
+def test_fr02_caches_from_before_requests_were_saved_still_work(tmp_path):
+    assert osm.cached_buildings(AREA, cache_dir=tmp_path) is None
+    old = tmp_path / "example-university" / "buildings.geojson"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}")
+    assert osm.cached_buildings(AREA, cache_dir=tmp_path) == old
+
+
+def test_fr09_cached_boundary_must_exist_and_match_when_configured(tmp_path, monkeypatch):
+    assert osm.cached_boundary(AREA, cache_dir=tmp_path) is None  # not asked for
+    with pytest.raises(osm.StaleCacheError, match="missing"):
+        osm.cached_boundary(AREA_WITH_BOUNDARY, cache_dir=tmp_path)
+
+    monkeypatch.setattr(osm.ox, "geocode_to_gdf", lambda *_a, **_k: _fake_boundary_gdf())
+    path = osm.fetch_campus_boundary(AREA_WITH_BOUNDARY, cache_dir=tmp_path)
+    assert osm.cached_boundary(AREA_WITH_BOUNDARY, cache_dir=tmp_path) == path
+    renamed = AREA_WITH_BOUNDARY.model_copy(update={"boundary_query": "Elsewhere"})
+    with pytest.raises(osm.StaleCacheError, match="different"):
+        osm.cached_boundary(renamed, cache_dir=tmp_path)

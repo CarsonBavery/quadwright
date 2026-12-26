@@ -83,7 +83,7 @@ def fetch_campus_lidar(area: CampusArea, cache_dir: str | Path = "data/raw") -> 
     return tile_paths
 
 
-def cached_lidar_tiles(lidar_dir: str | Path) -> list[Path]:
+def cached_lidar_tiles(lidar_dir: str | Path, project: str | None = None) -> list[Path]:
     """The campus's cached tiles, refusing a partial set its manifest knows about.
 
     With a manifest (every fetch since FR-10's coverage fix), returns its
@@ -91,7 +91,8 @@ def cached_lidar_tiles(lidar_dir: str | Path) -> list[Path]:
     missing -- a partial set builds a terrain where one tile's ground is
     smeared across the whole campus by HeightGrid's gap fill, which looks
     plausible and is wrong. Without one (a cache fetched before manifests
-    existed) it falls back to whatever .laz files are there.
+    existed) it falls back to whatever .laz files are there. Tiles from
+    another LIDAR project than `project` are refused too.
     """
     lidar_dir = Path(lidar_dir)
     if not lidar_dir.exists():
@@ -100,7 +101,10 @@ def cached_lidar_tiles(lidar_dir: str | Path) -> list[Path]:
     if not manifest.exists():
         return sorted(lidar_dir.glob("*.laz"))
 
-    expected = json.loads(manifest.read_text(encoding="utf-8"))["tiles"]
+    contents = json.loads(manifest.read_text(encoding="utf-8"))
+    if project is not None and contents.get("project", project) != project:
+        raise IncompleteLidarError(f"the LIDAR tiles in {lidar_dir} are from another lidar_project")
+    expected = contents["tiles"]
     missing = [name for name in expected if not (lidar_dir / name).exists()]
     if missing:
         raise IncompleteLidarError(

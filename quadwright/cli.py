@@ -14,7 +14,12 @@ from shapely.geometry import Polygon
 from quadwright import __version__
 from quadwright.check.report import build_check_report, summarize
 from quadwright.check.rules import check_kit
-from quadwright.config import CampusConfig, load_config, load_species_config
+from quadwright.config import (
+    CampusConfig,
+    UnknownSpeciesError,
+    load_config,
+    load_species_config,
+)
 from quadwright.export.kit import KitVersionError, load_kit, write_kit
 from quadwright.export.scene import build_campus_scene, place_buildings, write_glb
 from quadwright.fab.coupon import DEFAULT_TOOL_DIAMETER_MM, build_coupon, build_manifest
@@ -64,7 +69,13 @@ from quadwright.sources.lidar import (
     cached_lidar_tiles,
     fetch_campus_lidar,
 )
-from quadwright.sources.osm import fetch_buildings, fetch_campus_boundary
+from quadwright.sources.osm import (
+    StaleCacheError,
+    cached_boundary,
+    cached_buildings,
+    fetch_buildings,
+    fetch_campus_boundary,
+)
 
 app = typer.Typer(help="Quadwright: wooden campus kits from open map data.", no_args_is_help=True)
 
@@ -122,18 +133,24 @@ def fetch(config: Path = ConfigArg) -> None:
 
 
 def _load_campus_buildings(cfg: CampusConfig, config_path: Path) -> list[Building]:
-    """Load cached buildings for a campus, filtered to its boundary if one was fetched."""
-    raw_path = Path("data/raw") / cfg.campus.name / "buildings.geojson"
-    if not raw_path.exists():
+    """Load cached buildings for a campus, filtered to its boundary if it has one."""
+    try:
+        raw_path = cached_buildings(cfg.campus)
+        boundary_path = cached_boundary(cfg.campus) if raw_path is not None else None
+    except StaleCacheError as exc:
+        typer.secho(f"{cfg.campus.name}: {exc}.", fg=typer.colors.RED, err=True)
+        typer.echo(f"Run first: quadwright fetch {config_path}", err=True)
+        raise typer.Exit(code=1) from exc
+    if raw_path is None:
         typer.secho(f"No cached data for {cfg.campus.name}.", fg=typer.colors.RED, err=True)
         typer.echo(f"Run first: quadwright fetch {config_path}", err=True)
         raise typer.Exit(code=1)
 
-    boundary_path = Path("data/raw") / cfg.campus.name / "boundary.geojson"
-    boundary = load_campus_boundary(boundary_path) if boundary_path.exists() else None
+    boundary = load_campus_boundary(boundary_path) if boundary_path is not None else None
     buildings = load_buildings(
         raw_path, cfg.campus.bbox, cfg.heights, boundary, cfg.campus.include_outside_boundary
     )
+    _warn_about_unmatched_names(cfg, buildings)
 
     # FR-20: replace estimated heights with measured ones when LIDAR is
     # cached. Silently skipped otherwise -- `build` already warns where
@@ -145,6 +162,22 @@ def _load_campus_buildings(cfg: CampusConfig, config_path: Path) -> list[Buildin
     return buildings
 
 
+def _warn_about_unmatched_names(cfg: CampusConfig, buildings: list[Building]) -> None:
+    """Say so when the config names a building that isn't there, e.g. because of a typo."""
+    names = {b.name for b in buildings}
+    for setting, wanted in (
+        ("heights.overrides", cfg.heights.overrides),
+        ("tiers.overrides", cfg.tiers.overrides),
+        ("campus.include_outside_boundary", cfg.campus.include_outside_boundary),
+    ):
+        missing = [name for name in wanted if name not in names]
+        if missing:
+            typer.secho(
+                f"{setting} has no effect for: {', '.join(missing)} (no building has that name).",
+                fg=typer.colors.YELLOW,
+            )
+
+
 def _cached_lidar_paths(cfg: CampusConfig) -> list[Path]:
     """The campus's cached LIDAR tiles, or [] if it has no lidar_project or none are fetched.
 
@@ -154,7 +187,9 @@ def _cached_lidar_paths(cfg: CampusConfig) -> list[Path]:
     if not cfg.campus.lidar_project:
         return []
     try:
-        return cached_lidar_tiles(Path("data/raw") / cfg.campus.name / "lidar")
+        return cached_lidar_tiles(
+            Path("data/raw") / cfg.campus.name / "lidar", cfg.campus.lidar_project
+        )
     except IncompleteLidarError as exc:
         typer.secho(f"{cfg.campus.name}: {exc}.", fg=typer.colors.RED, err=True)
         typer.echo("Run `quadwright fetch` again -- it resumes, keeping cached tiles.", err=True)
@@ -267,8 +302,8 @@ def build(config: Path = ConfigArg) -> None:
     footprints_mm, heights_mm = scale_buildings(
         buildings, origin_m, scale_mm_per_m, cfg.scale.vertical_exaggeration
     )
-    species_cfg = load_species_config(cfg.materials.buildings)
     try:
+        species_cfg = load_species_config(cfg.materials.buildings)
         parts = build_parts(
             buildings,
             footprints_mm,
@@ -278,7 +313,7 @@ def build(config: Path = ConfigArg) -> None:
             cfg.materials.buildings,
             species_cfg.clearance_mm,
         )
-    except MissingClearanceError as exc:
+    except (MissingClearanceError, UnknownSpeciesError) as exc:
         typer.secho(str(exc), fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
 
@@ -316,6 +351,10 @@ def build(config: Path = ConfigArg) -> None:
     if "part_stl" in cfg.outputs:
         parts_dir = out_dir / "parts"
         parts_dir.mkdir(parents=True, exist_ok=True)
+        # This folder is handed to someone to cut, so a smaller rebuild mustn't
+        # leave the last build's extra parts in it. Only build's own file names.
+        for old in parts_dir.glob("part-[0-9][0-9][0-9][0-9].stl"):
+            old.unlink()
         for part in parts:
             part_mesh(part).export(parts_dir / f"{part.id}.stl")
         typer.secho(f"Wrote {len(parts)} part STL(s) to {parts_dir}", fg=typer.colors.GREEN)

@@ -14,6 +14,7 @@ Pending work is marked with the PR it lives in (none open as of
 configs/campuses/<c>.yaml --load_config--> CampusConfig
         |
   fetch | sources/osm.py      fetch_buildings, fetch_campus_boundary  -> data/raw/<c>/buildings.geojson, boundary.geojson
+          (+ .request.json: which bbox / boundary_query each is for)
         | sources/lidar.py    fetch_campus_lidar                      -> data/raw/<c>/lidar/*.laz
         v
   geo/footprints.py   load_buildings (WGS84 -> local UTM m, boundary filter FR-09)
@@ -69,7 +70,7 @@ then cut to it. `HeightGrid` values sit *on* grid points, not in cell corners.
 | `model.py` | domain types, no heavy imports | `Building`, `Part`, `Joint`, `Setup`, `Kit`, `FabSpec` (tool, scale, depths a kit was built with), `Tier` (MERGE 0, BLOCK 1, ROTATED 2, HERO 3), `HeightSource`, `RoofShape` | via others |
 | `config.py` | YAML schema (pydantic, `extra="forbid"`) | `Focus`, `CampusArea.kit_name`, `CampusConfig` (campus, scale, tool, materials, heights, tiers, roofs, outputs), `OutputKind`, `load_config`, `SpeciesConfig`, `load_species_config` | `tests/test_config.py` |
 | `cli.py` | typer app, `build` orchestration | `validate`, `fetch`, `preview`, `audit`, `build` (runs the check, report-only), `check` (exits 1 on errors), `coupon`, `testpiece`; stubs `jig`, `sheets` (`_planned`); helpers `_load_campus_buildings`, `_cached_lidar_paths`, `_load_terrain_grid`, `_build_base`, `_run_check`, `_kit_path` | `tests/test_cli.py` |
-| `sources/osm.py` | Overpass/Nominatim via osmnx, cache-if-exists | `fetch_buildings`, `fetch_campus_boundary` | `tests/sources/test_osm.py` (mocked) |
+| `sources/osm.py` | Overpass/Nominatim via osmnx, cached per request | `fetch_buildings`, `fetch_campus_boundary`, `cached_buildings`, `cached_boundary`, `StaleCacheError` | `tests/sources/test_osm.py` (mocked) |
 | `sources/lidar.py` | USGS 3DEP tiles: `.vpc` index + `0_file_download_links.txt` | `fetch_campus_lidar` (writes `lidar/tiles.json` manifest first), `cached_lidar_tiles` (raises `IncompleteLidarError` on a partial set), `_download` (retries 429/5xx, `Retry-After` or 10-160 s backoff), `_download_once` (`.part` then rename) | `tests/sources/test_lidar.py` |
 | `geo/footprints.py` | normalize + reproject + boundary filter | `load_buildings`, `_in_campus_scope` (centroid-in-boundary OR `historic=*` OR named include), `load_campus_boundary`, `campus_bbox_local`, `focus_area_local`, `utm_crs_for_bbox` | `tests/geo/test_footprints.py` |
 | `geo/render.py` | matplotlib PNGs | `render_footprints`, `render_heightmap`, `render_model` (#34, two panels: whole + core close-up), `render_layout` (labeled top view) | `tests/geo/test_render.py` |

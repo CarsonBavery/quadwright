@@ -62,3 +62,9 @@ def test_fr05_falls_through_a_null_height_tag_to_levels():
     height, source = resolve_height({"height": None, "building:levels": "4"}, None, HEIGHTS)
     assert height == pytest.approx(14.0)
     assert source == "levels"
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", "-5", "0", "0 m", "", "~15"])
+def test_fr05_impossible_heights_count_as_missing(bad):
+    assert resolve_height({"height": bad}, None, HEIGHTS) == (12.0, "default")
+    assert resolve_height({"building:levels": bad}, None, HEIGHTS) == (12.0, "default")
