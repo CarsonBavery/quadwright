@@ -79,7 +79,7 @@ and writes a cut sheet to fill in. Its answers set `clearance_mm`, the thin-wall
 limit, tenon depth, and what to do about twisting parts.
 
 ### M20 Repeatability harness (FR-27)
-- **CI:** an end-to-end test on a fixture mini-campus (`tests/fixtures/` geojson plus synthetic LAS written in-test, as `test_lidar` already does) through `build` and then `check`, asserting zero errors.
+- **Done, `tests/test_end_to_end.py`:** an end-to-end test on a made-up mini-campus (`tests/fixtures/` geojson plus synthetic LAS written in-test, as `test_lidar` already does) through `build` and then `check`, asserting zero errors.
 - **Local:** `scripts/regress.ps1` rebuilds every cached real campus and diffs a metrics table (parts, check errors, % measured heights, detail stats) against the last run, so a change that makes UNC worse is caught before merging.
 
 **Done with Phase 1 when:** unc-charlotte and uw-madison both build with zero check errors.

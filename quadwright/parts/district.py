@@ -29,6 +29,10 @@ from quadwright.parts.merge import group_footprint, group_nearby_buildings, narr
 # curves, so any bit up to 40 mm across can cut them.
 OUTLINE_REACH_MM = 20.0
 
+# How much of a district may be dropped for being out on its own, before the
+# base stretches to reach it instead. One building always may.
+MAX_STRANDED_SHARE = 0.1
+
 
 @dataclass(frozen=True)
 class District:
@@ -41,15 +45,17 @@ class District:
     neighbors: list[Building]  # not in the kit, though the base covers part of their site
 
 
-def outline_around(footprints_mm: Iterable[BaseGeometry], rim_mm: float) -> Polygon | MultiPolygon:
+def outline_around(
+    footprints_mm: Iterable[BaseGeometry], rim_mm: float, reach_mm: float = OUTLINE_REACH_MM
+) -> Polygon | MultiPolygon:
     """A smooth outline at least `rim_mm` outside every footprint, courtyards filled in.
 
     Growing by rim + reach merges neighbors into one blob; shrinking back
     by just the reach leaves the rim, but keeps the ground between them
     filled. Buildings too far apart to merge give a MultiPolygon.
     """
-    grown = unary_union([f.buffer(rim_mm + OUTLINE_REACH_MM) for f in footprints_mm])
-    outline = grown.buffer(-OUTLINE_REACH_MM)
+    grown = unary_union([f.buffer(rim_mm + reach_mm) for f in footprints_mm])
+    outline = grown.buffer(-reach_mm)
     pieces = outline.geoms if isinstance(outline, MultiPolygon) else [outline]
     # A union again, in case one filled-in piece now covers another.
     filled = unary_union([Polygon(piece.exterior) for piece in pieces])
@@ -87,6 +93,7 @@ def select_district(
     """
     chosen = {b.osm_id for b in buildings if focus_area_m.contains(b.footprint.centroid)}
     left_out: set[str] = set()
+    may_strand = max(1, int(MAX_STRANDED_SHARE * len(chosen)))
 
     while True:
         district = [b for b in buildings if b.osm_id in chosen]
@@ -99,7 +106,11 @@ def select_district(
         footprints_mm = {
             b.osm_id: to_model_mm(b.footprint, origin_m, scale_mm_per_m) for b in buildings
         }
-        outline = _outline_of_millable(district, footprints_mm, rim_mm, tool_diameter_mm, tiers)
+        outline, stranded = _outline_of_millable(
+            district, footprints_mm, rim_mm, tool_diameter_mm, tiers, may_strand
+        )
+        # An allowance for the whole search, not for each round of it.
+        may_strand -= stranded
 
         on_base = {i for i, f in footprints_mm.items() if outline.intersects(f)}
         kept = chosen & on_base
@@ -131,11 +142,18 @@ def _outline_of_millable(
     rim_mm: float,
     tool_diameter_mm: float,
     tiers: Tiers,
-) -> Polygon:
-    """The outline around the parts build_parts will keep; its largest piece if it's several.
+    may_strand: int,
+) -> tuple[Polygon, int]:
+    """The outline around the parts build_parts will keep, and how many of them it leaves out.
 
     Buildings too narrow to mill don't get a say, or the base would grow a
     bump around a shed that isn't in the kit.
+
+    One or two buildings out on their own are dropped rather than stretching
+    the base out to them. But where a district is spread out, dropping
+    everything past a gap feeds on itself: fewer buildings means a larger
+    scale, which widens the gaps, which drops more, down to a single
+    building. So past `may_strand` parts, the outline reaches further instead.
     """
     groups = group_nearby_buildings(district, footprints_mm, tiers.merge_gap_mm)
     parts = [
@@ -145,10 +163,15 @@ def _outline_of_millable(
     millable = [p for p in parts if not narrower_than_tool(p, tool_diameter_mm)]
     if not millable:
         raise ValueError("every building in campus.focus.bbox is narrower than the tool")
-    outline = outline_around(millable, rim_mm)
-    if isinstance(outline, MultiPolygon):
-        return max(outline.geoms, key=lambda piece: piece.area)
-    return outline
+    reach_mm = OUTLINE_REACH_MM
+    while True:  # ends, since a long enough reach joins everything
+        outline = outline_around(millable, rim_mm, reach_mm)
+        pieces = outline.geoms if isinstance(outline, MultiPolygon) else [outline]
+        main = max(pieces, key=lambda piece: piece.area)
+        stranded = sum(not main.intersects(part) for part in millable)
+        if stranded <= may_strand:
+            return main, stranded
+        reach_mm *= 1.25
 
 
 def _to_meters(

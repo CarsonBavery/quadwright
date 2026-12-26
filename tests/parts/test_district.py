@@ -82,6 +82,17 @@ def test_fr28_stranded_and_unmillable_buildings_are_left_out():
     assert not district.outline_m.intersects(shed.footprint)
 
 
+@pytest.mark.parametrize("gap_m", [70, 150, 400])
+def test_fr28_a_spread_out_district_keeps_its_buildings(gap_m):
+    # Dropping all but the largest cluster used to feed on itself: a larger
+    # scale, wider gaps, and in the end a kit of one building.
+    step = 40 + gap_m
+    spread = [_b(f"{i}{j}", i * step, j * step, 40, 40) for i in range(3) for j in range(3)]
+    district = _select(spread, (-10, -10, 3 * step, 3 * step), Scale(target_size_mm=(450, 300)))
+    assert len(district.buildings) == 9
+    assert district.left_out == []
+
+
 def test_fr28_empty_or_unmillable_focus_is_an_error():
     with pytest.raises(ValueError, match="no buildings"):
         _select(L_CAMPUS, focus=(5000, 5000, 5100, 5100))
