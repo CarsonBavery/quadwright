@@ -202,13 +202,10 @@ def test_fr28_ground_outside_the_base_does_not_set_the_lowest_point():
 
 
 def test_fr10_gaps_are_filled_from_beside_them_not_from_across_campus():
-    # B3: the empty cell is on the west edge, next to 10 m ground. The far
-    # east edge is at 100 m and must not leak around.
-    heights = np.array([[np.nan, 10.0, 50.0, 100.0]])
-    _fill_empty_cells(heights)
-    assert heights[0].tolist() == [10.0, 10.0, 50.0, 100.0]
-    corner = np.full((4, 4), 100.0)
-    corner[:2, :2] = 10.0
-    corner[0, 0] = np.nan
-    _fill_empty_cells(corner)
-    assert corner[0, 0] == 10.0
+    # B3: the ground is 10 m beside each gap and 100 m on the opposite edge,
+    # which must not leak around. Every edge, since the old bug hit only some.
+    heights = np.array([[100.0, 50.0, 10.0, np.nan]])
+    for row in (heights, heights[:, ::-1], heights.T, heights.T[::-1]):
+        grid = row.copy()
+        _fill_empty_cells(grid)
+        assert grid[np.isnan(row)].tolist() == [10.0]
