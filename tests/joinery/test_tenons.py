@@ -90,5 +90,14 @@ def test_fr18_small_square_falls_back_to_a_tenon_when_pins_do_not_fit():
 
 
 def test_fr18_elongated_small_part_still_gets_dowels():
-    joint = build_joint(box(0, 0, 6.3, 3.1), "maple", clearance_mm=0.15, tool_diameter_mm=3.175)
+    joint = build_joint(box(0, 0, 5.9, 3.1), "maple", clearance_mm=0.15, tool_diameter_mm=3.0)
+    assert joint.kind == "tenon"  # two 3 mm holes don't fit end to end
+    joint = build_joint(box(0, 0, 6.3, 3.1), "maple", clearance_mm=0.15, tool_diameter_mm=3.0)
     assert joint.kind == "dowels"
+
+
+def test_fr25_no_dowels_when_the_bit_is_wider_than_their_holes():
+    strip = box(0, 0, 6.3, 3.3)
+    joint = build_joint(strip, "maple", clearance_mm=0.15, tool_diameter_mm=3.175)
+    assert joint.kind == "tenon"
+    assert joint.pocket_shape.contains(joint.tenon_shape)

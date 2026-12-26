@@ -6,7 +6,12 @@ from pathlib import Path
 from shapely.geometry import box
 
 from quadwright.config import Heights
-from quadwright.geo.footprints import campus_bbox_local, load_buildings, load_campus_boundary
+from quadwright.geo.footprints import (
+    campus_bbox_local,
+    focus_area_local,
+    load_buildings,
+    load_campus_boundary,
+)
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "sample_buildings.geojson"
 EXAMPLE_BBOX = (-80.000, 35.000, -79.990, 35.008)
@@ -152,3 +157,10 @@ def test_fr09_load_campus_boundary_reads_the_geocode_to_gdf_shape(tmp_path):
     boundary = load_campus_boundary(boundary_path)
     assert boundary.geom_type == "Polygon"
     assert boundary.bounds == (-80.0, 35.0, -79.9, 35.1)
+
+
+def test_fr28_focus_area_uses_the_campus_utm_zone():
+    # A campus centered just west of a zone border (84W), focus just east of it.
+    campus = (-84.02, 35.0, -83.99, 35.01)
+    focus = (-83.998, 35.002, -83.992, 35.008)
+    assert campus_bbox_local(campus).buffer(1).contains(focus_area_local(focus, campus))

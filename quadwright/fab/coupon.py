@@ -17,6 +17,8 @@ from dataclasses import dataclass
 import trimesh
 from shapely.geometry import box
 
+from quadwright.joinery.milling import joint_outline
+
 NOMINAL_SIZE_MM = 20.0  # pocket side length, and each tenon's un-shrunk size
 POCKET_DEPTH_MM = 10.0
 BLANK_THICKNESS_MM = 15.0  # thicker than the pocket is deep, so it doesn't break through
@@ -33,13 +35,23 @@ class Coupon:
     clearances_mm: tuple[float, ...]
 
 
-def build_coupon(clearances_mm: tuple[float, ...] = DEFAULT_CLEARANCES_MM) -> Coupon:
+DEFAULT_TOOL_DIAMETER_MM = 3.175  # the bit every campus config uses so far
+
+
+def build_coupon(
+    clearances_mm: tuple[float, ...] = DEFAULT_CLEARANCES_MM,
+    tool_diameter_mm: float = DEFAULT_TOOL_DIAMETER_MM,
+) -> Coupon:
     """Build the pocket blank and the matching tenons, in model mm.
 
     Clearance is a uniform inward shrink (shapely buffer): each tenon
     wall sits `clearance_mm` inside the nominal square, so the gap felt
     at every edge once seated is that same clearance_mm -- not half of
     it, and not a diametral figure.
+
+    Corners are rounded for the bit exactly as real joints are (FR-25).
+    Square tenons would jam in the pocket's round corners at every
+    clearance, and the coupon would measure that instead of the fit.
     """
     n = len(clearances_mm)
     blank_width = n * NOMINAL_SIZE_MM + (n + 1) * SPECIMEN_GAP_MM
@@ -56,11 +68,13 @@ def build_coupon(clearances_mm: tuple[float, ...] = DEFAULT_CLEARANCES_MM) -> Co
         half = NOMINAL_SIZE_MM / 2
         pocket_2d = box(center_x - half, center_y - half, center_x + half, center_y + half)
 
+        pocket_2d = joint_outline(pocket_2d, clearance_mm, tool_diameter_mm)
+
         cutter = trimesh.creation.extrude_polygon(pocket_2d, POCKET_DEPTH_MM + 1.0)
         cutter.apply_translation([0, 0, BLANK_THICKNESS_MM - POCKET_DEPTH_MM])
         cutters.append(cutter)
 
-        tenon_2d = pocket_2d.buffer(-clearance_mm, join_style="mitre")
+        tenon_2d = pocket_2d.buffer(-clearance_mm)
         tenon = trimesh.creation.extrude_polygon(tenon_2d, POCKET_DEPTH_MM)
         tenon.apply_translation([0, blank_depth + SPECIMEN_GAP_MM, 0])
         tenons.append(tenon)

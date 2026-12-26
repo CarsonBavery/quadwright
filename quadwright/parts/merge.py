@@ -15,6 +15,7 @@ from shapely.geometry import LineString, MultiPolygon, Polygon
 from shapely.ops import nearest_points, unary_union
 
 from quadwright.config import Tiers
+from quadwright.joinery.milling import body_outline, has_room_for_bit
 from quadwright.joinery.tenons import build_joint
 from quadwright.model import Building, Part, Tier
 from quadwright.parts.setups import assign_setups
@@ -96,14 +97,12 @@ def group_footprint(
 
 
 def narrower_than_tool(footprint_mm: Polygon | MultiPolygon, tool_diameter_mm: float) -> bool:
-    """True when the footprint's narrowest bounding-box side is under one tool diameter.
+    """True when the bit doesn't fit anywhere inside the footprint, so it can't have a pocket.
 
-    Same bounding-box measure assign_tier uses (quadwright.parts.tiers), so
-    "too narrow to mill" and "small enough to be tier MERGE" agree on what
-    "narrow" means.
+    Asks about the shape itself, not its bounding box: a thin diagonal
+    building has a big bounding box and still no room for the bit.
     """
-    min_x, min_y, max_x, max_y = footprint_mm.bounds
-    return min(max_x - min_x, max_y - min_y) < tool_diameter_mm
+    return not has_room_for_bit(footprint_mm, tool_diameter_mm)
 
 
 def _group_tier(
@@ -148,7 +147,10 @@ def build_parts(
 
     parts: list[Part] = []
     for group in groups:
-        footprint = group_footprint(group, footprints_mm, tiers.merge_gap_mm)
+        # Rounded where the bit can't reach (FR-25), so the part drawn is the part milled.
+        footprint = body_outline(
+            group_footprint(group, footprints_mm, tiers.merge_gap_mm), tool_diameter_mm
+        )
         if narrower_than_tool(footprint, tool_diameter_mm):
             continue
         min_x, min_y = footprint.bounds[:2]

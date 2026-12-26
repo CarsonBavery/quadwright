@@ -50,6 +50,14 @@ or are <= 0.5mm apart at model scale, and parts narrower than the bit
 are dropped and listed (FR-23, ADR-0006).
 Done: M0-M14, M5 Joinery, FR-20/21. Open stack: #39 base floor -> #40
 merge rule -> #41 dowels-only-when-they-fit -> #42 LIDAR retry/manifest.
-unc-charlotte builds clean: 109 parts, all STLs watertight, 33.6mm stock.
+unc-charlotte (whole campus): 75 parts, 33.6mm stock.
 uw-madison LIDAR is only partly fetched (USGS 429 quota); re-run fetch.
-Next: Phase 1 of docs/ROADMAP.md, starting with M15 `quadwright check`.
+M15 `quadwright check` (FR-26) is built; `build` reports it but does not fail.
+District kits (FR-28, ADR-0007) are built: `campus.focus`, base shaped around its
+buildings, first config unc-charlotte-core, true height (1x, Carson 2026-12-26).
+M18 joints rounded to the bit on both sides (FR-25, ADR-0008, Carson 2026-12-26):
+district kits pass the check. `quadwright testpiece`
+(FR-34) makes the first trial cut. M17 landing pads and pockets on
+terrain (FR-24, ADR-0009) are built, tested only on made-up hills. Next: cut the
+test piece, and run a real LIDAR build.
+Reasons and order: docs/PRODUCT_REPORT.md.

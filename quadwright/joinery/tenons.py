@@ -9,6 +9,7 @@ from __future__ import annotations
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 
 from quadwright.joinery.cut import DOWEL_DIAMETER_MM
+from quadwright.joinery.milling import joint_outline
 from quadwright.model import Joint
 
 
@@ -95,6 +96,9 @@ def build_joint(
 ) -> Joint:
     """Build the Joint for one Part, in part-local mm.
 
+    `footprint_local` should already be the part's `body_outline`
+    (quadwright.joinery.milling), so the joint stays hidden under the part.
+
     `clearance_mm` comes from that species' coupon test (configs/species/*.yaml);
     `None` means the coupon hasn't been cut and fit yet.
     """
@@ -108,13 +112,22 @@ def build_joint(
     # Dowels only when two actually fit; otherwise a small part keeps the
     # default footprint tenon -- ADR-0004's primary joint, which shrinks
     # to fit any outline -- rather than inventing a smaller dowel size.
-    if _needs_dowel_fallback(footprint_local, tool_diameter_mm):
+    # And only when the bit can cut the holes at all: a 3 mm hole needs a
+    # bit of 3 mm or less (FR-25).
+    holes_cuttable = tool_diameter_mm <= DOWEL_DIAMETER_MM
+    if holes_cuttable and _needs_dowel_fallback(footprint_local, tool_diameter_mm):
         dowel_points = _dowel_points(footprint_local)
         if _pins_fit(footprint_local, dowel_points):
             return Joint(kind="dowels", clearance_mm=clearance_mm, dowel_points=dowel_points)
 
-    # Same uniform inward shrink as the coupon's test tenons (fab/coupon.py):
-    # every wall of the tenon sits clearance_mm inside the footprint, so the
-    # gap felt at each edge once seated is clearance_mm, not half of it.
-    tenon_shape = footprint_local.buffer(-clearance_mm, join_style="mitre")
-    return Joint(kind="tenon", clearance_mm=clearance_mm, tenon_shape=tenon_shape)
+    # One outline, rounded for the bit, makes both halves of the joint. Then
+    # the same uniform inward shrink as the coupon's test tenons
+    # (fab/coupon.py): every wall of the tenon sits clearance_mm inside the
+    # pocket, so the gap felt at each edge is clearance_mm, not half of it.
+    pocket_shape = joint_outline(footprint_local, clearance_mm, tool_diameter_mm)
+    return Joint(
+        kind="tenon",
+        clearance_mm=clearance_mm,
+        tenon_shape=pocket_shape.buffer(-clearance_mm),
+        pocket_shape=pocket_shape,
+    )

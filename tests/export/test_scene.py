@@ -55,6 +55,7 @@ def test_fr21_each_building_keeps_its_own_height_inside_a_merged_part():
         height_mm=9.0,
         tier=Tier.BLOCK,
         position_on_base=(0.0, 0.0),
+        seat_mm=6.0,
     )
 
     placed = place_buildings(
@@ -100,3 +101,10 @@ def test_fr21_glb_is_real_size_in_meters_with_y_up(tmp_path):
     width, height, depth = loaded.extents
     assert (width, height, depth) == pytest.approx((0.300, 0.016, 0.200))
     assert loaded.bounds[0][1] == pytest.approx(0.0)  # the base's underside sits on y=0
+
+
+def test_fr24_a_building_stands_on_its_part_s_pad_with_its_roof_unmoved():
+    # Natural ground is 10 mm, but the part had to step down to 8.
+    part = Part("p", ("b",), box(0, 0, 6, 5), 17.0, Tier.BLOCK, (2.0, 0.0), seat_mm=8.0)
+    mesh = seat_building(box(2, 0, 8, 5), 15.0, _ramp_ground(), part)
+    assert mesh.bounds[:, 2].tolist() == pytest.approx([8.0, 25.0])

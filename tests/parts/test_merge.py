@@ -199,8 +199,9 @@ def test_fr16_build_parts_assigns_setups_from_the_tier():
         clearance_mm=TEST_CLEARANCE_MM,
     )
 
-    assert [s.face_up for s in block_parts[0].setups] == ["top"]
-    assert [s.face_up for s in hero_parts[0].setups] == ["top", "north", "south", "east", "west"]
+    assert [s.face_up for s in block_parts[0].setups] == ["top", "bottom"]
+    hero_faces = [s.face_up for s in hero_parts[0].setups]
+    assert hero_faces == ["top", "north", "south", "east", "west", "bottom"]
 
 
 def test_fr07_build_parts_assigns_sequential_ids():

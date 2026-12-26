@@ -40,7 +40,8 @@ class Joint:
 
     kind: Literal["tenon", "dowels"]
     clearance_mm: float
-    tenon_shape: Any = None  # shapely Polygon, part-local mm
+    tenon_shape: Any = None  # shapely Polygon or MultiPolygon, part-local mm
+    pocket_shape: Any = None  # same, for the matching pocket: the tenon plus clearance
     dowel_points: tuple[tuple[float, float], ...] = ()
 
 
@@ -49,7 +50,7 @@ class Setup:
     """One way the blank sits in the corner-stop jig."""
 
     index: int
-    face_up: Literal["top", "north", "south", "east", "west"]
+    face_up: Literal["top", "bottom", "north", "south", "east", "west"]
     mesh_path: str | None = None
 
 
@@ -68,6 +69,22 @@ class Part:
     grain_axis: Literal["x", "y"] = "x"
     joint: Joint | None = None
     setups: tuple[Setup, ...] = ()
+    # Set by quadwright.joinery.seating (FR-24), in base-plate mm / part-local mm.
+    seat_mm: float = 0.0  # height of the part's underside above the base's flat bottom
+    pad_shape: Any = None  # shapely shape cut flat at seat_mm; None on level ground
+
+
+@dataclass(frozen=True)
+class FabSpec:
+    """The fabrication settings a kit was built with, so kit.json explains itself (FR-26)."""
+
+    tool_diameter_mm: float
+    tool_type: str
+    scale_mm_per_m: float
+    vertical_exaggeration: float
+    base_floor_mm: float  # least wood under any point of the base
+    pocket_depth_mm: float
+    dowel_diameter_mm: float
 
 
 @dataclass
@@ -78,3 +95,5 @@ class Kit:
     base_plate: Any  # shapely Polygon, model mm
     parts: list[Part] = field(default_factory=list)
     report: dict[str, Any] = field(default_factory=dict)
+    fab: FabSpec | None = None
+    outputs: tuple[str, ...] = ()  # the config's `outputs:` this build wrote

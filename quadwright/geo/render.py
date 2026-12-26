@@ -10,11 +10,15 @@ matplotlib.use("Agg")  # headless: this runs from the CLI, never a GUI session
 import matplotlib.pyplot as plt
 import numpy as np
 import trimesh
-from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+from shapely.affinity import translate
 from shapely.geometry.base import BaseGeometry
 
-from quadwright.model import Building
+from quadwright.geo.raster import rasterize, view_axes
+from quadwright.joinery.cut import placed_pocket
+from quadwright.model import Building, Kit
 from quadwright.resolve.terrain import HeightGrid
+
+_PANEL_PX = (1200, 900)  # width, height of each 3D view in render_model
 
 
 def render_footprints(buildings: list[Building], out_path: str | Path) -> None:
@@ -38,6 +42,31 @@ def _add_polygon_patch(ax, geom: BaseGeometry) -> None:
     for polygon in polygons:
         x, y = polygon.exterior.xy
         ax.fill(x, y, facecolor="tan", edgecolor="black", linewidth=0.5)
+
+
+def render_layout(kit: Kit, out_path: str | Path) -> None:
+    """A top view of the base with every part labeled, for finding which goes where (FR-34)."""
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    min_x, min_y, max_x, max_y = kit.base_plate.bounds
+    fig, ax = plt.subplots(figsize=(10, 10 * (max_y - min_y) / (max_x - min_x) + 1), dpi=150)
+    ax.fill(*kit.base_plate.exterior.xy, facecolor="#8a6a52")
+    for part in kit.parts:
+        x, y = part.position_on_base
+        _add_polygon_patch(ax, translate(part.footprint_local, xoff=x, yoff=y))
+        pocket = placed_pocket(part)
+        for piece in pocket.geoms if pocket.geom_type == "MultiPolygon" else [pocket]:
+            ax.plot(*piece.exterior.xy, color="black", linewidth=0.8, linestyle="--")
+        # Under the part rather than on it: some parts are only a few mm wide.
+        middle_x = x + part.footprint_local.bounds[2] / 2
+        ax.annotate(part.id, (middle_x, y - 1.5), ha="center", va="top", color="white")
+    ax.set_aspect("equal")
+    ax.set_xlabel("mm")
+    ax.set_ylabel("mm")
+    ax.set_title(f"{kit.campus}, from above (dashed: pocket under the part)")
+    fig.savefig(out_path)
+    plt.close(fig)
 
 
 def render_heightmap(grid: HeightGrid, out_path: str | Path) -> None:
@@ -65,12 +94,9 @@ def render_model(scene: trimesh.Scene, out_path: str | Path, title: str = "") ->
     campus (on a real campus the base is mostly lawn and woods, so at
     whole-kit size the buildings are hard to read).
 
-    Everything in a panel goes into ONE Poly3DCollection on purpose:
-    matplotlib's 3D renderer depth-sorts the faces *within* a collection,
-    but draws separate collections whole, one after another -- so terrain
-    and buildings as separate artists would paint over each other wrongly.
-    Faces are shaded by hand (a fixed light from the northwest, as on a
-    map), since Poly3DCollection only does flat, unlit color on its own.
+    Drawn by quadwright.geo.raster, since matplotlib's own 3D drawing gets
+    wrong which surface is in front. Faces are shaded by a fixed light from
+    the northwest, as on a map.
 
     Proportions are true to the model (no extra vertical stretch beyond
     the config's own vertical_exaggeration), so this shows what the
@@ -79,25 +105,19 @@ def render_model(scene: trimesh.Scene, out_path: str | Path, title: str = "") ->
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    triangles, colors, normals, building_centers = [], [], [], []
+    meshes, building_centers = [], []
     for node_name in scene.graph.nodes_geometry:
         transform, geometry_name = scene.graph[node_name]
         mesh = scene.geometry[geometry_name].copy()
         mesh.apply_transform(transform)
-        triangles.append(mesh.triangles)
-        normals.append(mesh.face_normals[:, 2])
-        base_rgb = np.asarray(mesh.visual.material.baseColorFactor[:3], dtype=float) / 255
-        colors.append(_shade(mesh.face_normals, base_rgb))
+        rgb = np.asarray(mesh.visual.material.baseColorFactor[:3], dtype=float) / 255
+        meshes.append((mesh, rgb))
         if node_name != "base":
             building_centers.append(mesh.bounds.mean(axis=0)[:2])
-    triangles = np.concatenate(triangles)
-    colors = np.concatenate(colors)
-    normals_z = np.concatenate(normals)
 
-    fig = plt.figure(figsize=(18, 8), dpi=150)
-    whole = fig.add_subplot(1, 2, 1, projection="3d")
-    _draw_panel(whole, triangles, colors, "whole kit")
-
+    fig, (whole, close_up) = plt.subplots(1, 2, figsize=(18, 8), dpi=150)
+    _draw_panel(whole, meshes, "whole kit")
+    close_up.set_axis_off()
     if building_centers:
         # Crop to the campus core: the middle 80% of building centers in
         # each direction. Using every building's extent instead lets a few
@@ -106,14 +126,14 @@ def render_model(scene: trimesh.Scene, out_path: str | Path, title: str = "") ->
         centers_xy = np.array(building_centers)
         low = np.percentile(centers_xy, 10, axis=0)
         high = np.percentile(centers_xy, 90, axis=0)
-        margin = 0.1 * max(high - low)
-        face_centers = triangles.mean(axis=1)[:, :2]
-        in_crop = np.all((face_centers >= low - margin) & (face_centers <= high + margin), axis=1)
-        # Cropping exposes the base's underside along the cut edge; the
-        # camera looks down from above, so downward faces are never wanted.
-        in_crop &= normals_z >= 0
-        close_up = fig.add_subplot(1, 2, 2, projection="3d")
-        _draw_panel(close_up, triangles[in_crop], colors[in_crop], "campus core close-up")
+        margin = max(0.1 * max(high - low), 10.0)
+        core = [
+            (cut, rgb)
+            for mesh, rgb in meshes
+            if (cut := _cut_block(mesh, low - margin, high + margin)) is not None
+        ]
+        if core:
+            _draw_panel(close_up, core, "campus core close-up")
 
     if title:
         fig.suptitle(title)
@@ -121,16 +141,28 @@ def render_model(scene: trimesh.Scene, out_path: str | Path, title: str = "") ->
     plt.close(fig)
 
 
-def _draw_panel(ax, triangles: np.ndarray, colors: np.ndarray, label: str) -> None:
-    ax.add_collection3d(Poly3DCollection(triangles, facecolors=colors, edgecolors="none"))
-    low, high = triangles.reshape(-1, 3).min(axis=0), triangles.reshape(-1, 3).max(axis=0)
-    ax.set_xlim(low[0], high[0])
-    ax.set_ylim(low[1], high[1])
-    ax.set_zlim(low[2], high[2])
-    ax.set_box_aspect(high - low)  # true model proportions, not matplotlib's default cube
-    ax.view_init(elev=35, azim=-60)
+def _cut_block(mesh: trimesh.Trimesh, low_xy: np.ndarray, high_xy: np.ndarray):
+    """The piece of a solid inside an upright rectangular block, or None if there is none.
+
+    Really cuts the solid, as a saw would, so the cut faces are closed.
+    """
+    (min_x, min_y, min_z), (max_x, max_y, max_z) = mesh.bounds
+    if min_x >= low_xy[0] and min_y >= low_xy[1] and max_x <= high_xy[0] and max_y <= high_xy[1]:
+        return mesh  # wholly inside: nothing to cut
+    if min_x >= high_xy[0] or min_y >= high_xy[1] or max_x <= low_xy[0] or max_y <= low_xy[1]:
+        return None
+    block = trimesh.creation.box(bounds=[[*low_xy, min_z - 1.0], [*high_xy, max_z + 1.0]])
+    piece = mesh.intersection(block)
+    return None if piece.is_empty else piece
+
+
+def _draw_panel(ax, meshes: list[tuple[trimesh.Trimesh, np.ndarray]], label: str) -> None:
+    triangles = np.concatenate([mesh.triangles for mesh, _ in meshes])
+    colors = np.concatenate([_shade(mesh.face_normals, rgb) for mesh, rgb in meshes])
+    ax.imshow(rasterize(triangles, colors, view_axes(35, -60), *_PANEL_PX))
     ax.set_axis_off()
-    width, depth = high[0] - low[0], high[1] - low[1]
+    corners = triangles.reshape(-1, 3)
+    width, depth, _ = corners.max(axis=0) - corners.min(axis=0)
     ax.set_title(f"{label} ({width:.0f} x {depth:.0f} mm)")
 
 
