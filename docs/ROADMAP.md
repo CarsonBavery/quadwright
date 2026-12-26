@@ -90,7 +90,7 @@ Ordered by detail gained per unit of work. Measured detail comes before estimate
 
 ### M21 Detail budget and district kits (FR-28, ADR-0007)
 **District kits done:** `campus.focus` builds part of a campus on a base shaped around its buildings (`unc-charlotte-core.yaml`). Still to do:
-- `resolvable_mm(scale, tool)` reports the smallest real-world feature, in meters, that survives. `audit` prints it, and every later step calls it before adding detail.
+- **Done:** `resolvable_m` gives the narrowest thing the bit can cut, in real meters. `audit` prints it, and every later step calls it before adding detail.
 - Config: an optional `tool.finishing` bit. *Schema change, so update example-university.yaml in the same PR.*
 
 ### M22 Stepped heights, LoD1.3 (FR-29)

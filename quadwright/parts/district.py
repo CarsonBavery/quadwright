@@ -32,7 +32,10 @@ OUTLINE_REACH_MM = 20.0
 
 @dataclass(frozen=True)
 class District:
-    """What a district kit is made from: buildings and outline in local UTM meters."""
+    """What a kit is made from: buildings and outline in local UTM meters.
+
+    For a whole-campus kit, that is every building and the campus rectangle.
+    """
 
     buildings: list[Building]
     outline_m: Polygon

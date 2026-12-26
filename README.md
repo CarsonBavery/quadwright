@@ -45,8 +45,9 @@ See [docs/SETUP.md](docs/SETUP.md) for prerequisites and Claude Code tooling.
 | M14 Tolerance coupon (`quadwright coupon`) | Done |
 | Trial cut from a built kit (`quadwright testpiece`) | Files ready, not cut yet |
 | M5 Joinery (tenon/dowel decision + cut into meshes) | Done, on flat and terrain bases; uses a placeholder `clearance_mm` until a coupon is cut |
-| LIDAR building heights + assembled 3D model (FR-20, FR-21) | In review (#34) |
-| M15+ Always-buildable kits, then roofs and stepped massing | Planned -- see [docs/ROADMAP.md](docs/ROADMAP.md) |
+| LIDAR building heights + assembled 3D model (FR-20, FR-21) | Done |
+| Buildability check, bit-rounded joints, terrain pockets, district kits | Done, except the first real cut and a real LIDAR build |
+| Roofs and stepped massing | Planned -- see [docs/ROADMAP.md](docs/ROADMAP.md) |
 
 Contributors: [docs/PROJECT_MAP.md](docs/PROJECT_MAP.md) maps every module.
 

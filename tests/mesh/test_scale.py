@@ -4,7 +4,12 @@ import pytest
 from shapely.geometry import Polygon
 
 from quadwright.config import Scale
-from quadwright.mesh.scale import compute_scale_mm_per_m, scale_buildings, to_model_mm
+from quadwright.mesh.scale import (
+    compute_scale_mm_per_m,
+    resolvable_m,
+    scale_buildings,
+    to_model_mm,
+)
 from quadwright.model import Building
 
 
@@ -45,3 +50,9 @@ def test_fr07_scale_buildings_converts_footprints_and_heights_by_osm_id():
 
     assert list(footprints_mm["way/1"].exterior.coords)[:4] == [(0, 0), (10, 0), (10, 10), (0, 10)]
     assert heights_mm["way/1"] == pytest.approx(10.0 * 2.0 * 1.5)
+
+
+def test_fr28_resolvable_size_is_the_bit_at_full_scale():
+    # 1:2800 is about a district kit, 1:7000 a whole campus (docs/ROADMAP.md).
+    assert resolvable_m(1000 / 2800, 3.175) == pytest.approx(8.89)
+    assert resolvable_m(1000 / 7000, 1.0) == pytest.approx(7.0)

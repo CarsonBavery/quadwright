@@ -105,6 +105,36 @@ def narrower_than_tool(footprint_mm: Polygon | MultiPolygon, tool_diameter_mm: f
     return not has_room_for_bit(footprint_mm, tool_diameter_mm)
 
 
+def too_narrow(
+    buildings: list[Building],
+    footprints_mm: dict[str, Polygon],
+    tool_diameter_mm: float,
+    tiers: Tiers,
+) -> list[Building]:
+    """The buildings `build_parts` would leave out, found without building anything (FR-23)."""
+    return [
+        building
+        for group in group_nearby_buildings(buildings, footprints_mm, tiers.merge_gap_mm)
+        if narrower_than_tool(
+            _part_footprint(group, footprints_mm, tool_diameter_mm, tiers), tool_diameter_mm
+        )
+        for building in group
+    ]
+
+
+def _part_footprint(
+    group: list[Building],
+    footprints_mm: dict[str, Polygon],
+    tool_diameter_mm: float,
+    tiers: Tiers,
+) -> Polygon:
+    """A group as one outline, rounded where the bit can't reach (FR-25).
+
+    So the part drawn is the part milled.
+    """
+    return body_outline(group_footprint(group, footprints_mm, tiers.merge_gap_mm), tool_diameter_mm)
+
+
 def _group_tier(
     group: list[Building],
     footprint: Polygon,
@@ -147,10 +177,7 @@ def build_parts(
 
     parts: list[Part] = []
     for group in groups:
-        # Rounded where the bit can't reach (FR-25), so the part drawn is the part milled.
-        footprint = body_outline(
-            group_footprint(group, footprints_mm, tiers.merge_gap_mm), tool_diameter_mm
-        )
+        footprint = _part_footprint(group, footprints_mm, tool_diameter_mm, tiers)
         if narrower_than_tool(footprint, tool_diameter_mm):
             continue
         min_x, min_y = footprint.bounds[:2]
