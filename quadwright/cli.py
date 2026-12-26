@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import trimesh
 import typer
@@ -19,7 +20,12 @@ from quadwright.geo.footprints import campus_bbox_local, load_buildings, load_ca
 from quadwright.geo.render import render_footprints, render_heightmap, render_model
 from quadwright.joinery.cut import boss_for_joint, pocket_cutter_for_part
 from quadwright.joinery.tenons import MissingClearanceError
-from quadwright.mesh.extrude import BASE_PLATE_THICKNESS_MM, build_base_plate, extrude_box
+from quadwright.mesh.extrude import (
+    BASE_PLATE_THICKNESS_MM,
+    base_stock_mm,
+    build_base_plate,
+    extrude_box,
+)
 from quadwright.mesh.scale import compute_scale_mm_per_m, scale_buildings, to_model_mm
 from quadwright.mesh.terrain import (
     FlatGround,
@@ -33,7 +39,11 @@ from quadwright.parts.report import build_tier_report
 from quadwright.parts.sheets import build_setup_sheets
 from quadwright.resolve.lidar_heights import apply_lidar_heights, measure_building_heights
 from quadwright.resolve.terrain import HeightGrid, build_height_grid
-from quadwright.sources.lidar import fetch_campus_lidar
+from quadwright.sources.lidar import (
+    IncompleteLidarError,
+    cached_lidar_tiles,
+    fetch_campus_lidar,
+)
 from quadwright.sources.osm import fetch_buildings, fetch_campus_boundary
 
 app = typer.Typer(help="Quadwright: wooden campus kits from open map data.", no_args_is_help=True)
@@ -116,11 +126,19 @@ def _load_campus_buildings(cfg: CampusConfig, config_path: Path) -> list[Buildin
 
 
 def _cached_lidar_paths(cfg: CampusConfig) -> list[Path]:
-    """The campus's cached LIDAR tiles, or [] if it has no lidar_project or none are fetched."""
+    """The campus's cached LIDAR tiles, or [] if it has no lidar_project or none are fetched.
+
+    Exits with a hint when a fetch was cut short (FR-10): a partial tile
+    set would build terrain and heights that look fine and are wrong.
+    """
     if not cfg.campus.lidar_project:
         return []
-    lidar_dir = Path("data/raw") / cfg.campus.name / "lidar"
-    return sorted(lidar_dir.glob("*.laz")) if lidar_dir.exists() else []
+    try:
+        return cached_lidar_tiles(Path("data/raw") / cfg.campus.name / "lidar")
+    except IncompleteLidarError as exc:
+        typer.secho(f"{cfg.campus.name}: {exc}.", fg=typer.colors.RED, err=True)
+        typer.echo("Run `quadwright fetch` again -- it resumes, keeping cached tiles.", err=True)
+        raise typer.Exit(code=1) from exc
 
 
 @app.command()
@@ -216,6 +234,19 @@ def build(config: Path = ConfigArg) -> None:
         typer.secho(str(exc), fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
 
+    # FR-23: build_parts leaves out any group narrower than the tool, so a
+    # building in no part's building_ids was dropped. Keep them out of the
+    # 3D model too (it should show the kit), and name them in the reports.
+    in_kit = {osm_id for part in parts for osm_id in part.building_ids}
+    skipped = [b for b in buildings if b.osm_id not in in_kit]
+    kit_buildings = [b for b in buildings if b.osm_id in in_kit]
+    if skipped:
+        typer.secho(
+            f"Skipped {len(skipped)} building(s) narrower than the "
+            f"{cfg.tool.diameter_mm:g} mm tool (listed in tier_report / kit.json).",
+            fg=typer.colors.YELLOW,
+        )
+
     out_dir = Path("outputs") / cfg.campus.name
 
     if "part_stl" in cfg.outputs:
@@ -235,6 +266,11 @@ def build(config: Path = ConfigArg) -> None:
     if (needs_base or "heightmap" in cfg.outputs) and cfg.campus.lidar_project:
         terrain_grid = _load_terrain_grid(cfg, scale_mm_per_m)
 
+    report: dict[str, Any] = {
+        "building_count": len(buildings),
+        "part_count": len(parts),
+        "skipped_buildings": [{"osm_id": b.osm_id, "name": b.name} for b in skipped],
+    }
     base_mesh: trimesh.Trimesh | None = None
     if needs_base:
         base_mesh = _build_base(cfg, campus_outline_m, origin_m, scale_mm_per_m, terrain_grid)
@@ -248,6 +284,15 @@ def build(config: Path = ConfigArg) -> None:
                 "joinery pockets for now (flat bases only).",
                 fg=typer.colors.YELLOW,
             )
+        # FR-22: the blank this campus's base must be cut from -- the 23mm
+        # minimum floor plus however much the topography rises above it.
+        stock_mm = base_stock_mm(base_mesh)
+        report["base_floor_mm"] = BASE_PLATE_THICKNESS_MM
+        report["base_stock_mm"] = round(stock_mm, 2)
+        typer.echo(
+            f"Base stock: {stock_mm:.1f} mm ({BASE_PLATE_THICKNESS_MM:g} mm floor + "
+            f"{stock_mm - BASE_PLATE_THICKNESS_MM:.1f} mm of terrain relief)"
+        )
 
     if "base_stl" in cfg.outputs:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -266,7 +311,7 @@ def build(config: Path = ConfigArg) -> None:
                 BASE_PLATE_THICKNESS_MM,
             )
         )
-        placed = place_buildings(buildings, footprints_mm, heights_mm, parts, ground)
+        placed = place_buildings(kit_buildings, footprints_mm, heights_mm, parts, ground)
         scene = build_campus_scene(base_mesh, placed)
         if "model_glb" in cfg.outputs:
             glb_path = write_glb(scene, out_dir / "model.glb")
@@ -291,7 +336,7 @@ def build(config: Path = ConfigArg) -> None:
     if "tier_report" in cfg.outputs:
         out_dir.mkdir(parents=True, exist_ok=True)
         report_path = out_dir / "tier_report.txt"
-        report_path.write_text(build_tier_report(parts), encoding="utf-8")
+        report_path.write_text(build_tier_report(parts, skipped), encoding="utf-8")
         typer.secho(f"Wrote {report_path}", fg=typer.colors.GREEN)
 
     if "setup_sheets" in cfg.outputs:
@@ -305,7 +350,7 @@ def build(config: Path = ConfigArg) -> None:
         campus=cfg.campus.name,
         base_plate=base_outline_mm,
         parts=parts,
-        report={"building_count": len(buildings), "part_count": len(parts)},
+        report=report,
     )
     kit_path = write_kit(kit, Path("data/interim") / cfg.campus.name / "kit.json")
     typer.secho(f"Wrote {kit_path}", fg=typer.colors.GREEN)

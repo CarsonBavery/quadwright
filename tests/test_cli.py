@@ -2,6 +2,7 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
 import trimesh
 import yaml
 from typer.testing import CliRunner
@@ -247,6 +248,23 @@ def test_fr14_build_always_writes_kit_json(tmp_path, monkeypatch):
     assert (tmp_path / "data" / "interim" / "example-university" / "kit.json").exists()
 
 
+def test_fr22_build_reports_the_base_stock_thickness(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    config = _config_with_outputs(tmp_path, ["base_stl"])
+
+    result = runner.invoke(app, ["build", config])
+
+    assert result.exit_code == 0, result.output
+    assert "Base stock: 23.0 mm" in result.output  # example-university: flat, no relief
+    kit = json.loads(
+        (tmp_path / "data" / "interim" / "example-university" / "kit.json").read_text()
+    )
+    assert kit["report"]["base_floor_mm"] == BASE_PLATE_THICKNESS_MM
+    assert kit["report"]["base_stock_mm"] == pytest.approx(BASE_PLATE_THICKNESS_MM)
+
+
 def test_fr21_build_writes_the_assembled_model_when_requested(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     _cache_fixture_buildings(tmp_path)
@@ -263,3 +281,23 @@ def test_fr21_build_writes_the_assembled_model_when_requested(tmp_path, monkeypa
     assert len(scene.geometry) > 1  # the base plus at least one building
     # The model needs a base to sit on, but base_stl wasn't requested.
     assert not (out_dir / "base.stl").exists()
+
+
+def test_fr10_build_refuses_a_partially_fetched_lidar_cache(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["campus"]["lidar_project"] = "FAKE_STATE/FAKE_County_2020"
+    config = tmp_path / "lidar.yaml"
+    config.write_text(yaml.safe_dump(data))
+    lidar_dir = tmp_path / "data" / "raw" / "example-university" / "lidar"
+    lidar_dir.mkdir(parents=True)
+    (lidar_dir / "tiles.json").write_text(json.dumps({"tiles": ["a.laz", "b.laz", "c.laz"]}))
+    (lidar_dir / "a.laz").write_bytes(b"x")
+
+    result = runner.invoke(app, ["build", str(config)])
+
+    assert result.exit_code == 1
+    assert "only 1 of 3 LIDAR tiles" in result.output
+    assert "quadwright fetch" in result.output
