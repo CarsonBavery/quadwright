@@ -2,7 +2,8 @@
 
 The Tier enum's own comments already spell out the rule (see
 quadwright.model.Tier): BLOCK is "top setup only", ROTATED is "top plus
-side setups". This just turns that into real Setup instances.
+side setups". Both also need the underside, for the joint.
+This just turns that into real Setup instances.
 """
 
 from __future__ import annotations
@@ -19,5 +20,9 @@ _SIDE_FACES = ("north", "south", "east", "west")
 
 def assign_setups(tier: Tier) -> tuple[Setup, ...]:
     """Build the ordered Setup tuple for a part of this tier."""
-    faces = ("top", *_SIDE_FACES) if tier in _FULL_SETUP_TIERS else ("top",)
+    sides = _SIDE_FACES if tier in _FULL_SETUP_TIERS else ()
+    # Every part has a joint on its underside, narrower than the building
+    # above it, so it can only be cut with the part flipped over (FR-25).
+    # Listed last, but which face to cut first is the woodworker's choice.
+    faces = ("top", *sides, "bottom")
     return tuple(Setup(index=i, face_up=face) for i, face in enumerate(faces))

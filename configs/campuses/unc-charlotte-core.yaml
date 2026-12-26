@@ -1,0 +1,43 @@
+# The core of UNC Charlotte as a district kit (FR-28): the same 450 x 300 mm as
+# the whole campus, but at about 1:2800 instead of 1:7000, so the bit is ~9 m
+# wide in real terms instead of 22 m and most buildings can really be milled.
+#
+# campus.name matches unc-charlotte.yaml on purpose: both use the same data
+# in data/raw/unc-charlotte, so there's nothing extra to fetch.
+
+campus:
+  name: unc-charlotte
+  bbox: [-80.74675, 35.296975, -80.721494, 35.315842]   # west, south, east, north
+  boundary_query: "UNC Charlotte"   # drops off-campus buildings the bbox rectangle sweeps in
+  lidar_project: "NC_Phase_4_CentralWestNC_GEIGER_A16/NC_Phase4_Mecklenburg_2016"   # real 2016 ground-return LIDAR
+  focus:
+    name: core
+    # The 1125 x 750 m window with the most building area on campus. The base
+    # follows the buildings found in it, so its edge isn't this rectangle.
+    bbox: [-80.737437, 35.304169, -80.72504, 35.310904]
+
+scale:
+  target_size_mm: [450, 300]
+  vertical_exaggeration: 1.0   # true height: hills and buildings are big enough at district scale
+
+tool:
+  diameter_mm: 3.175
+  type: flat_end_mill
+
+materials:
+  base: walnut
+  buildings: maple
+
+heights:
+  default_m: 12
+  meters_per_level: 3.5
+
+tiers:
+  merge_gap_mm: 0.5   # ~1.4 m of real ground at this scale
+  merge_below_tool_diameters: 3
+  rotate_above_tool_diameters: 20
+
+roofs:
+  engine: rules
+
+outputs: [part_stl, base_stl, heightmap, setup_sheets, tier_report, model_glb, model_png]

@@ -56,7 +56,10 @@ class PlacedBuilding:
 
 
 def seat_building(
-    footprint_mm: Polygon | MultiPolygon, height_mm: float, ground: GroundSurface
+    footprint_mm: Polygon | MultiPolygon,
+    height_mm: float,
+    ground: GroundSurface,
+    part: Part | None = None,
 ) -> trimesh.Trimesh:
     """Extrude a campus-mm footprint and stand it on the ground beneath it.
 
@@ -67,10 +70,18 @@ def seat_building(
     side. It also matches how the height was measured: OSM's `height`
     tag and FR-20's LIDAR heights both count from the lowest ground
     contact, so the roof lands at the right absolute elevation.
+
+    Given the `part` it is milled in, it stands on that part's landing pad
+    instead, which can be lower still (FR-24). The roof stays where it
+    was, but no higher than the block of wood it is cut from.
     """
-    base_z_mm = ground.min_height_under(footprint_mm, position_on_base=(0.0, 0.0))
-    mesh = extrude_box(footprint_mm, height_mm)
-    mesh.apply_translation([0.0, 0.0, base_z_mm])
+    bottom_mm = ground.min_height_under(footprint_mm, position_on_base=(0.0, 0.0))
+    top_mm = bottom_mm + height_mm
+    if part is not None:
+        bottom_mm = part.seat_mm
+        top_mm = min(top_mm, part.seat_mm + part.height_mm)
+    mesh = extrude_box(footprint_mm, top_mm - bottom_mm)
+    mesh.apply_translation([0.0, 0.0, bottom_mm])
     return mesh
 
 
@@ -82,15 +93,16 @@ def place_buildings(
     ground: GroundSurface,
 ) -> list[PlacedBuilding]:
     """Seat every building on `ground`, tagged with the kit part it's milled in."""
-    part_of = {osm_id: part.id for part in parts for osm_id in part.building_ids}
+    part_of = {osm_id: part for part in parts for osm_id in part.building_ids}
     return [
         PlacedBuilding(
             osm_id=b.osm_id,
             name=b.name,
-            part_id=part_of.get(b.osm_id),
-            mesh=seat_building(footprints_mm[b.osm_id], heights_mm[b.osm_id], ground),
+            part_id=part.id if part is not None else None,
+            mesh=seat_building(footprints_mm[b.osm_id], heights_mm[b.osm_id], ground, part),
         )
         for b in buildings
+        for part in (part_of.get(b.osm_id),)
     ]
 
 

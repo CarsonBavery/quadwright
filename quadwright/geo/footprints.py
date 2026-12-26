@@ -103,6 +103,18 @@ def campus_bbox_local(bbox: tuple[float, float, float, float]) -> Polygon:
     return transform(_utm_projector(bbox), box(west, south, east, north))
 
 
+def focus_area_local(
+    focus_bbox: tuple[float, float, float, float], campus_bbox: tuple[float, float, float, float]
+) -> Polygon:
+    """Reproject `campus.focus.bbox` into the campus's own UTM meters (FR-28).
+
+    Takes the campus bbox too because that is what picks the UTM zone: a
+    campus on a zone border could otherwise get a focus area measured in
+    the neighboring zone, hundreds of kilometers from its buildings.
+    """
+    return transform(_utm_projector(campus_bbox), box(*focus_bbox))
+
+
 def utm_crs_for_bbox(bbox: tuple[float, float, float, float]) -> str:
     """Pick a local UTM CRS (as a proj4 string) for a campus bounding box.
 

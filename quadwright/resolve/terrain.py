@@ -7,12 +7,15 @@ applies here too: this is a plain grid average, not an ML-fitted surface.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from pathlib import Path
 
 import laspy
 import numpy as np
 import pyproj
+import shapely
+from shapely.geometry import Polygon
 
 from quadwright.geo.footprints import campus_bbox_local, utm_crs_for_bbox
 
@@ -22,7 +25,12 @@ GROUND_CLASSIFICATION = 2
 class HeightGrid:
     """A regular grid of ground elevations in local UTM meters.
 
-    `heights_m[row, col]` is the mean ground elevation in that cell;
+    `heights_m[row, col]` is the mean ground elevation around the grid
+    *point* at `origin_m + (col, row) * cell_size_m` -- the half cell on
+    every side of it, not the cell that starts there. The terrain mesh
+    puts a vertex on each of these points, so averaging one-sided cells
+    would slide the whole landscape half a cell southwest of the buildings.
+
     `origin_m` is the grid's (min_x, min_y) corner, matching the same
     origin `quadwright.mesh.scale.to_model_mm` uses for buildings and the
     base plate, so everything shares one coordinate frame.
@@ -38,10 +46,10 @@ class HeightGrid:
         return self.heights_m.shape
 
     def elevation_at(self, x_m: float, y_m: float) -> float:
-        """Nearest-cell ground elevation at a local-meter point (e.g. a building's centroid)."""
+        """Ground elevation at the grid point nearest to a local-meter (x, y)."""
         n_rows, n_cols = self.heights_m.shape
-        col = int((x_m - self.origin_m[0]) / self.cell_size_m)
-        row = int((y_m - self.origin_m[1]) / self.cell_size_m)
+        col = round((x_m - self.origin_m[0]) / self.cell_size_m)
+        row = round((y_m - self.origin_m[1]) / self.cell_size_m)
         col = min(max(col, 0), n_cols - 1)
         row = min(max(row, 0), n_rows - 1)
         return float(self.heights_m[row, col])
@@ -51,29 +59,32 @@ def build_height_grid(
     lidar_paths: Sequence[str | Path],
     bbox: tuple[float, float, float, float],
     cell_size_m: float = 2.0,
+    bounds_m: tuple[float, float, float, float] | None = None,
 ) -> HeightGrid:
     """Read cached LIDAR tiles and bin ground points into a regular height grid.
 
-    Points are cropped to the campus outline (`campus_bbox_local`, same
-    rectangle the flat base plate used before this) so the grid's extent
-    matches the base plate exactly, even though LIDAR tiles themselves
-    cover extra surrounding area. `cell_size_m` is deliberately coarse --
+    The grid covers `bounds_m` (a district's outline, FR-28), or the whole
+    campus outline if not given, even though LIDAR tiles themselves cover
+    extra surrounding area. Its far edges land on or just past those
+    bounds, never short of them, so there is ground under the whole base;
+    `quadwright.mesh.terrain.clip_to_outline` trims the excess. `bbox` is
+    always the campus's, since it picks the UTM zone. `cell_size_m` is deliberately coarse --
     the finished model is tens of centimeters, so a fine-grained DEM buys
     nothing; per-cell averaging (no scipy interpolation) is plenty.
     """
     utm_crs = utm_crs_for_bbox(bbox)
-    min_x, min_y, max_x, max_y = campus_bbox_local(bbox).bounds
+    min_x, min_y, max_x, max_y = bounds_m or campus_bbox_local(bbox).bounds
+    n_cols = math.ceil((max_x - min_x) / cell_size_m) + 1
+    n_rows = math.ceil((max_y - min_y) / cell_size_m) + 1
 
     xs, ys, zs = _read_ground_points(lidar_paths, utm_crs)
-    in_bounds = (xs >= min_x) & (xs <= max_x) & (ys >= min_y) & (ys <= max_y)
-    xs, ys, zs = xs[in_bounds], ys[in_bounds], zs[in_bounds]
+    # Rounding to the nearest grid point is what centers each average on it.
+    col_idx = np.rint((xs - min_x) / cell_size_m).astype(int)
+    row_idx = np.rint((ys - min_y) / cell_size_m).astype(int)
+    in_grid = (col_idx >= 0) & (col_idx < n_cols) & (row_idx >= 0) & (row_idx < n_rows)
+    col_idx, row_idx, zs = col_idx[in_grid], row_idx[in_grid], zs[in_grid]
     if len(zs) == 0:
         raise ValueError("no ground-classified LIDAR points fall inside the campus bbox")
-
-    n_cols = max(1, int((max_x - min_x) / cell_size_m) + 1)
-    n_rows = max(1, int((max_y - min_y) / cell_size_m) + 1)
-    col_idx = np.clip(((xs - min_x) / cell_size_m).astype(int), 0, n_cols - 1)
-    row_idx = np.clip(((ys - min_y) / cell_size_m).astype(int), 0, n_rows - 1)
 
     sums = np.zeros((n_rows, n_cols))
     counts = np.zeros((n_rows, n_cols))
@@ -86,6 +97,24 @@ def build_height_grid(
     _fill_empty_cells(heights)
 
     return HeightGrid(heights, (min_x, min_y), cell_size_m)
+
+
+def ignore_ground_outside(grid: HeightGrid, outline_m: Polygon) -> HeightGrid:
+    """Lift ground well outside the base up to the lowest point that's actually on it.
+
+    The 23 mm floor (FR-22) is measured from the grid's lowest point. A
+    creek beside a campus-shaped base would otherwise make the whole base
+    thicker for ground that gets cut away. Points up to a cell and a half
+    out still count: triangles reaching inside the outline use them.
+    """
+    n_rows, n_cols = grid.shape
+    xs, ys = np.meshgrid(
+        grid.origin_m[0] + np.arange(n_cols) * grid.cell_size_m,
+        grid.origin_m[1] + np.arange(n_rows) * grid.cell_size_m,
+    )
+    near = shapely.contains_xy(outline_m.buffer(1.5 * grid.cell_size_m), xs, ys)
+    lowest = grid.heights_m[near].min()
+    return HeightGrid(np.maximum(grid.heights_m, lowest), grid.origin_m, grid.cell_size_m)
 
 
 def _read_ground_points(

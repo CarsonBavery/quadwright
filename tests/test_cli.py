@@ -2,13 +2,16 @@ import json
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 import trimesh
 import yaml
 from typer.testing import CliRunner
 
 from quadwright.cli import app
+from quadwright.export.kit import load_kit
 from quadwright.mesh.extrude import BASE_PLATE_THICKNESS_MM
+from quadwright.resolve.terrain import HeightGrid
 
 runner = CliRunner()
 EXAMPLE = str(Path(__file__).parents[1] / "configs" / "campuses" / "example-university.yaml")
@@ -281,3 +284,171 @@ def test_fr21_build_writes_the_assembled_model_when_requested(tmp_path, monkeypa
     assert len(scene.geometry) > 1  # the base plus at least one building
     # The model needs a base to sit on, but base_stl wasn't requested.
     assert not (out_dir / "base.stl").exists()
+
+
+def test_fr10_build_refuses_a_partially_fetched_lidar_cache(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["campus"]["lidar_project"] = "FAKE_STATE/FAKE_County_2020"
+    config = tmp_path / "lidar.yaml"
+    config.write_text(yaml.safe_dump(data))
+    lidar_dir = tmp_path / "data" / "raw" / "example-university" / "lidar"
+    lidar_dir.mkdir(parents=True)
+    (lidar_dir / "tiles.json").write_text(json.dumps({"tiles": ["a.laz", "b.laz", "c.laz"]}))
+    (lidar_dir / "a.laz").write_bytes(b"x")
+
+    result = runner.invoke(app, ["build", str(config)])
+
+    assert result.exit_code == 1
+    assert "only 1 of 3 LIDAR tiles" in result.output
+    assert "quadwright fetch" in result.output
+
+
+def test_fr25_a_flat_kit_passes_its_own_check(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    config = _config_with_outputs(tmp_path, ["part_stl", "base_stl"])
+
+    built = runner.invoke(app, ["build", config])
+    checked = runner.invoke(app, ["check", config])
+
+    assert "Check passed" in built.output, built.output
+    assert checked.exit_code == 0
+
+
+def test_fr26_build_reports_a_failed_check_without_failing_but_check_exits_1(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    config = _config_with_outputs(tmp_path, ["part_stl"])
+    leftover = tmp_path / "outputs" / "example-university" / "parts" / "part-9999.stl"
+    leftover.parent.mkdir(parents=True)
+    leftover.write_bytes(b"from an earlier build")
+
+    built = runner.invoke(app, ["build", config])
+    checked = runner.invoke(app, ["check", config])
+
+    assert built.exit_code == 0, built.output
+    assert "Check FAILED" in built.output
+    assert checked.exit_code == 1
+    report = tmp_path / "outputs" / "example-university" / "check_report.txt"
+    assert "stl-leftover" in report.read_text(encoding="utf-8")
+
+
+def test_fr26_check_without_a_build_fails_with_a_hint(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["check", EXAMPLE])
+    assert result.exit_code == 1
+    assert "quadwright build" in result.output
+
+
+def test_fr26_check_asks_for_a_rebuild_when_kit_json_is_old(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    kit_path = tmp_path / "data" / "interim" / "example-university" / "kit.json"
+    kit_path.parent.mkdir(parents=True)
+    kit_path.write_text(json.dumps({"campus": "example-university", "parts": []}))
+    result = runner.invoke(app, ["check", EXAMPLE])
+    assert result.exit_code == 1
+    assert "build` again" in result.output.replace("\n", " ")
+
+
+def test_fr26_a_terrain_base_smaller_than_the_outline_fails_the_check(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    # Flat 8x8 ground, standing in for real LIDAR. It covers less than the
+    # campus outline, so the base comes out short too.
+    grid = HeightGrid(np.full((8, 8), 200.0), (0.0, 0.0), 10.0)
+    monkeypatch.setattr("quadwright.cli._load_terrain_grid", lambda cfg, scale, outline: grid)
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["campus"]["lidar_project"] = "FAKE_STATE/FAKE_County_2020"
+    data["outputs"] = ["base_stl"]
+    config = tmp_path / "terrain.yaml"
+    config.write_text(yaml.safe_dump(data))
+
+    result = runner.invoke(app, ["build", str(config)])
+
+    assert result.exit_code == 0, result.output
+    report = (tmp_path / "outputs" / "example-university" / "check_report.txt").read_text()
+    assert "base-too-small" in report
+
+
+@pytest.mark.parametrize("terrain", [False, True], ids=["flat", "terrain"])
+def test_fr28_district_base_follows_its_buildings(tmp_path, monkeypatch, terrain):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+
+    def sloping_ground(paths, bbox, cell_m, bounds):
+        columns = int((bounds[2] - bounds[0]) / cell_m) + 2
+        rows = int((bounds[3] - bounds[1]) / cell_m) + 2
+        heights = np.tile(np.arange(columns, dtype=float), (rows, 1))
+        return HeightGrid(heights, bounds[:2], cell_m)
+
+    monkeypatch.setattr("quadwright.cli._cached_lidar_paths", lambda cfg: [])
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["outputs"] = ["base_stl", "part_stl", "model_glb"]
+    data["campus"]["focus"] = {"name": "core", "bbox": [-79.999, 35.001, -79.991, 35.007]}
+    if terrain:
+        data["campus"]["lidar_project"] = "FAKE_STATE/FAKE_County_2020"
+        monkeypatch.setattr("quadwright.cli._cached_lidar_paths", lambda cfg: ["tile.laz"])
+        monkeypatch.setattr("quadwright.cli.measure_building_heights", lambda *a: {})
+        monkeypatch.setattr("quadwright.cli.build_height_grid", sloping_ground)
+    config = tmp_path / "core.yaml"
+    config.write_text(yaml.safe_dump(data))
+
+    result = runner.invoke(app, ["build", str(config)])
+
+    assert result.exit_code == 0, result.output
+    out_dir = tmp_path / "outputs" / "example-university-core"  # not the whole campus's folder
+    base = trimesh.load_mesh(out_dir / "base.stl")
+    assert base.is_watertight
+    width, depth, _ = base.extents
+    assert width <= 450.01 and depth <= 300.01
+    kit = load_kit(tmp_path / "data" / "interim" / "example-university-core" / "kit.json")
+    assert kit.base_plate.area < 0.99 * width * depth  # rounded corners, not a rectangle
+    # Joints and all, on a slope as well as on a flat base (FR-24).
+    assert "Check passed" in result.output, (out_dir / "check_report.txt").read_text()
+    assert ("Landing pads" in result.output) is terrain
+
+
+def test_fr28_empty_focus_area_fails_with_a_reason(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["campus"]["focus"] = {"name": "lawn", "bbox": [-79.9901, 35.0, -79.99, 35.0001]}
+    config = tmp_path / "lawn.yaml"
+    config.write_text(yaml.safe_dump(data))
+    result = runner.invoke(app, ["build", str(config)])
+    assert result.exit_code == 1
+    assert "no buildings" in result.output
+
+
+def test_fr34_testpiece_makes_a_checked_kit_and_clears_old_parts(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    config = _config_with_outputs(tmp_path, ["part_stl"])
+    out_dir = tmp_path / "outputs" / "example-university-testpiece"
+    (out_dir / "parts").mkdir(parents=True)
+    (out_dir / "parts" / "part-9999.stl").write_bytes(b"from an earlier run")
+
+    runner.invoke(app, ["build", config])
+    result = runner.invoke(app, ["testpiece", config])
+
+    assert result.exit_code == 0, result.output
+    assert "Check passed" in result.output
+    for name in ("base.stl", "layout.png", "cut_sheet.txt", "coupon/tenons.stl"):
+        assert (out_dir / name).stat().st_size > 0
+    parts = {path.name for path in (out_dir / "parts").iterdir()}
+    assert parts and "part-9999.stl" not in parts
+
+
+def test_fr34_testpiece_without_a_build_says_to_build_first(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["testpiece", _config_with_outputs(tmp_path, ["part_stl"])])
+    assert result.exit_code == 1
+    assert "quadwright build" in result.output

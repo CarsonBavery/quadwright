@@ -28,6 +28,35 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def _check_wgs84_bbox(
+    v: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    west, south, east, north = v
+    if not (-180 <= west < east <= 180):
+        raise ValueError("bbox needs -180 <= west < east <= 180")
+    if not (-90 <= south < north <= 90):
+        raise ValueError("bbox needs -90 <= south < north <= 90")
+    return v
+
+
+class Focus(_Strict):
+    """Part of a campus, built as its own larger-scale kit (FR-28, ADR-0007)."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$", description="URL-safe slug, e.g. core")
+    bbox: tuple[float, float, float, float] = Field(
+        description=(
+            "Roughly which part: west, south, east, north. Buildings centered in here are "
+            "the starting set. The base is then drawn around them, so it won't be this "
+            "rectangle, and it takes in other buildings that end up centered on it."
+        )
+    )
+    rim_mm: float = Field(
+        default=10.0, gt=0, description="Least base left around the outermost buildings, model mm."
+    )
+
+    _bbox_ok = field_validator("bbox")(_check_wgs84_bbox)
+
+
 class CampusArea(_Strict):
     """Where the campus is: a name plus a WGS84 bounding box."""
 
@@ -67,15 +96,30 @@ class CampusArea(_Strict):
         ),
     )
 
-    @field_validator("bbox")
-    @classmethod
-    def _check_bbox(cls, v: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
-        west, south, east, north = v
-        if not (-180 <= west < east <= 180):
-            raise ValueError("bbox needs -180 <= west < east <= 180")
-        if not (-90 <= south < north <= 90):
-            raise ValueError("bbox needs -90 <= south < north <= 90")
-        return v
+    focus: Focus | None = Field(
+        default=None,
+        description=(
+            "Build only this part of the campus, on a base shaped around its buildings. "
+            "Uses the whole campus's downloaded data. Unset builds the full bbox rectangle."
+        ),
+    )
+
+    _bbox_ok = field_validator("bbox")(_check_wgs84_bbox)
+
+    @model_validator(mode="after")
+    def _focus_inside_bbox(self) -> CampusArea:
+        if self.focus is not None:
+            west, south, east, north = self.bbox
+            w, s, e, n = self.focus.bbox
+            if w < west or s < south or e > east or n > north:
+                # `fetch` only downloads campus.bbox, so there'd be no data out there.
+                raise ValueError("campus.focus.bbox must be inside campus.bbox")
+        return self
+
+    @property
+    def kit_name(self) -> str:
+        """Folder name for this kit's outputs, so a district doesn't overwrite its campus."""
+        return f"{self.name}-{self.focus.name}" if self.focus is not None else self.name
 
 
 class Scale(_Strict):
@@ -115,6 +159,15 @@ class Heights(_Strict):
 
 
 class Tiers(_Strict):
+    merge_gap_mm: float = Field(
+        default=0.5,
+        ge=0,
+        description=(
+            "Largest gap between two buildings, in model mm, that still makes them one "
+            "part (FR-23, ADR-0006). 0 merges only buildings that share a wall. Anything "
+            "farther apart stays separate, so the base keeps a wall between their pockets."
+        ),
+    )
     merge_below_tool_diameters: float = Field(default=3, gt=0)
     rotate_above_tool_diameters: float = Field(default=20, gt=0)
     overrides: dict[str, int] = Field(default_factory=dict)

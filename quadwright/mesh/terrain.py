@@ -56,10 +56,27 @@ def build_terrain_plate(
     return solid
 
 
+def clip_to_outline(terrain: trimesh.Trimesh, outline_mm: Polygon) -> trimesh.Trimesh:
+    """Cut a terrain block down to the base outline, whatever its shape (FR-28).
+
+    Like a cookie cutter: keep only what is inside the outline, extruded
+    taller than the block at both ends so no cutter face lies exactly on a
+    terrain face (booleans are unreliable when two faces coincide).
+    """
+    top_mm = float(terrain.bounds[1][2])
+    cutter = trimesh.creation.extrude_polygon(outline_mm, top_mm + 2.0)
+    cutter.apply_translation([0.0, 0.0, -1.0])
+    return terrain.intersection(cutter)
+
+
 class GroundSurface(Protocol):
     """Anything a building or part can be seated on: a terrain block or a flat slab."""
 
     def min_height_under(
+        self, footprint_local: Polygon | MultiPolygon, position_on_base: tuple[float, float]
+    ) -> float: ...
+
+    def max_height_under(
         self, footprint_local: Polygon | MultiPolygon, position_on_base: tuple[float, float]
     ) -> float: ...
 
@@ -74,6 +91,11 @@ class FlatGround:
         return self._top_mm
 
     def min_height_under(
+        self, footprint_local: Polygon | MultiPolygon, position_on_base: tuple[float, float]
+    ) -> float:
+        return self._top_mm
+
+    def max_height_under(
         self, footprint_local: Polygon | MultiPolygon, position_on_base: tuple[float, float]
     ) -> float:
         return self._top_mm
@@ -153,6 +175,14 @@ class GroundHeightLookup:
         offset_x, offset_y = position_on_base
         placed = translate(footprint_local, xoff=offset_x, yoff=offset_y)
         return min(self(x, y) for x, y in self._candidate_points(placed))
+
+    def max_height_under(
+        self, footprint_local: Polygon | MultiPolygon, position_on_base: tuple[float, float]
+    ) -> float:
+        """The highest terrain anywhere under the footprint, exact for the same reason."""
+        offset_x, offset_y = position_on_base
+        placed = translate(footprint_local, xoff=offset_x, yoff=offset_y)
+        return max(self(x, y) for x, y in self._candidate_points(placed))
 
     def _candidate_points(self, footprint: Polygon | MultiPolygon) -> list[tuple[float, float]]:
         cell = self._cell_mm

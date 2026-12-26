@@ -41,57 +41,42 @@ this tool at this scale cut it?" (M21). That keeps goal 2 from breaking goal 1.
 
 ---
 
-## Phase 0: Land the open stack
+## Phase 0: Land the open stack (done)
 
-| PR | What | Order |
-| --- | --- | --- |
-| #35 | never cache a truncated LIDAR tile | any time |
-| #36 | dowel pins land on material | any time |
-| #34 | LIDAR heights + `model_glb`/`model_png` | before #37 |
-| #37 | UW-Madison config | after #34 |
-
-Then run a full `quadwright build` on uw-madison. It has only been previewed so far.
+#34-#38 merged 2026-11-02.
 
 ## Phase 1: Always buildable
 
-### M15 `quadwright check`: the manufacturability gate (FR-22)
-A new `quadwright/check/` stage reads `kit.json` and the STLs, and `build`
-runs it at the end (non-zero exit on errors). Every later milestone adds
+### Done 2026-11-02 (Carson's decisions)
+- **FR-22 base floor:** 23 mm minimum under the lowest terrain point. `build` reports each campus's stock (unc-charlotte: 33.6 mm).
+- **FR-23 merge rule (ADR-0006), replacing M16 plinths and M19:** merge only at ≤ `tiers.merge_gap_mm` (0.5 mm). Every part is one polygon (closing + bridges). Parts narrower than the bit are dropped and listed.
+
+### M15 `quadwright check`: the manufacturability gate (FR-26)
+**Built, report-only.** The `quadwright/check/` stage reads `kit.json` and the STLs.
+`build` runs it at the end without failing; `quadwright check` exits 1 on errors.
+Make `build` fail too once the first real kit passes. Every later milestone adds
 its own rules here. That's how the "consistently" part of the goal gets enforced.
 
 - Add `load_kit()` so the check reads the contract and doesn't re-derive anything (CLAUDE.md: kit.json is the contract).
 - Rules to start with: each part STL is watertight and **one connected body**. Each joint lies on material. No feature is narrower than the tool unless it's tagged as engraving. The pocket doesn't break through the base. Every part's footprint fits inside the base. Parts don't overlap.
-- Writes `outputs/<c>/check_report.txt`. Today's UNC kit would fail, which is the point: it gives a baseline to measure progress against.
+- Writes `outputs/<c>/check_report.txt`. Today's UNC kit still fails some rules, which is the point: it gives a baseline to measure progress against.
 
-### M16 Plinth parts: make every part one piece of wood (FR-23, ADR-0006)
-48 of UNC's 65 parts are disconnected islands. Give each merged group a
-shared ground slab:
+### M17 Landing pads and pockets in terrain bases (FR-24, ADR-0009) - done
+Each part gets a flat pad level with its lowest ground, wide enough for the bit,
+with its pocket cut into it. Uphill neighbors too close to leave a wall step down
+to share a level. Tested on made-up hills; still to run with real LIDAR.
 
-- Plinth outline = union of members buffered by a margin, then closed (`buffer(+r).buffer(-r)`), so close buildings join. The slab is milled from the same blank, below the buildings.
-- The **plinth outline becomes the tenon**, which is a simpler shape than the old union-of-islands tenons.
-- Buildings stay separate on top, each at its own height. That also fixes the "milled to the tallest member" problem: a merged part gets real stepped heights for free.
-- ADR-0006 amends ADR-0004 ("each part = one building box" becomes "each part = plinth + buildings").
+### M18 Tool-radius geometry (FR-25, ADR-0008) - done
+Pockets and tenons share one outline rounded to the bit, at outside and inside
+corners. Parts show the fillets the bit leaves, every part has an underside
+setup, and the coupon is rounded the same way. District kits on flat bases pass
+`quadwright check`. Still open: small parts whose near-round tenons can twist.
 
-### M17 Terrain-aware seating: pads and pockets in contoured bases (FR-24)
-Today a terrain base gets no joinery and parts sink into slopes.
-
-- For each part, flatten a **landing pad** into the terrain: cut the base down to a plane at `min_height_under` within the plinth outline (plus a small apron), then cut the pocket into that flat floor. This replaces the `terrain_grid is None` special case in `cli.build`.
-- Reuses `GroundHeightLookup.min_height_under`. The cutting reuses `pocket_cutter_for_part` with `base_top_mm` per part.
-
-### M18 Tool-radius geometry (FR-25)
-A round bit leaves a radius of `tool.radius_mm` in every inside corner of a pocket.
-
-- Either cut **dogbone reliefs** at the pocket's inside corners, or **round the tenon's outside corners** to match. *Fabrication decision: Carson picks.*
-- Add an `as_cut(shape, tool)` helper (a morphological opening by the tool radius). Use it in the check and in `model_png`, so the preview shows the shape the mill can actually make.
-
-### M19 Sub-tool feature policy (FR-26)
-7 of UNC's 10 dowel parts are narrower than the 3 mm pin itself (one is 0.7 x 1.2 mm).
-Decide what a building smaller than the tool becomes. *Fabrication decision: Carson picks.* The options:
-- absorb it into the nearest plinth (as a raised bump if it's tall enough),
-- engrave it as an outline into the base with the V-bit, or
-- drop it and list it in the report.
-
-This also retires the dowel fallback for anything a plinth can carry.
+### First real cut (FR-34) - files ready, not cut yet
+`quadwright testpiece <config>` takes a built kit's riskiest parts (closest pair,
+twistiest, most notched, tallest for its tenon), puts them on a small flat base,
+and writes a cut sheet to fill in. Its answers set `clearance_mm`, the thin-wall
+limit, tenon depth, and what to do about twisting parts.
 
 ### M20 Repeatability harness (FR-27)
 - **CI:** an end-to-end test on a fixture mini-campus (`tests/fixtures/` geojson plus synthetic LAS written in-test, as `test_lidar` already does) through `build` and then `check`, asserting zero errors.
@@ -104,20 +89,21 @@ This also retires the dowel fallback for anything a plinth can carry.
 Ordered by detail gained per unit of work. Measured detail comes before estimated detail (ADR-0005).
 
 ### M21 Detail budget and district kits (FR-28, ADR-0007)
+**District kits done:** `campus.focus` builds part of a campus on a base shaped around its buildings (`unc-charlotte-core.yaml`). Still to do:
 - `resolvable_mm(scale, tool)` reports the smallest real-world feature, in meters, that survives. `audit` prints it, and every later step calls it before adding detail.
-- Config: an optional `tool.finishing` bit, and an optional `campus.focus` sub-area for district kits. *Schema change, so update example-university.yaml in the same PR.*
+- Config: an optional `tool.finishing` bit. *Schema change, so update example-university.yaml in the same PR.*
 
 ### M22 Stepped heights, LoD1.3 (FR-29)
 Most of the visible "not a block" effect, cheaply:
 - **OSM `building:part`** ways with `height`/`min_height` (towers, wings, podiums) become separate stacked extrusions. They're already in the Overpass results; `load_buildings` just doesn't read them.
 - **LIDAR height zones:** rasterize each building's class-6 points at the resolvable cell size, cluster the heights into a few levels, then union the cells per level into polygons (shapely only, no new dependency) and extrude them stepped. Zones smaller than the budget merge into their neighbors.
 
-### M23 Measured roof surfaces (FR-30, ADR-0008)
+### M23 Measured roof surfaces (FR-30, ADR-0010)
 A 3-axis mill cutting a part's top is a heightfield machine, and LIDAR is
 a heightfield. So for big parts, mill the top as the DSM clipped to the
 footprint, smoothed to the tool radius. This is real detail with nothing
 to estimate. Mesh it the same way `build_terrain_plate` builds terrain,
-and clip it with manifold3d. ADR-0008 records that part tops stop being
+and clip it with manifold3d. ADR-0010 records that part tops stop being
 flat boxes.
 
 ### M24 Parametric roofs (rules) (FR-31)
@@ -156,16 +142,13 @@ Per CLAUDE.md ("ask rather than guess" on fabrication):
 
 | When | Decision |
 | --- | --- |
-| M16 | plinth thickness and margin; minimum gap that still joins two buildings |
-| M17 | pad apron width; whether pads may cut below the base's 6 mm floor |
-| M18 | dogbone reliefs vs rounded tenons |
-| M19 | sub-tool buildings: absorb, engrave, or drop |
-| M21 | finishing bit size; district scale for UNC's core |
+| M17 | gutter around buildings (one bit radius now); what to do about buildings lower than the hill beside them |
+| M18 | how to stop small parts twisting: accept it, make them deeper, or drop them |
+| M21 | finishing bit size (district kits use true height, 1x: Carson, 2026-12-26) |
 
 ## Good hands-on pieces (learning mode)
 Each is about 5-10 lines with a real trade-off:
 - the M15 rule severities (what counts as an error vs a warning),
-- M19's policy function,
 - M22's height-clustering tolerance (how different two roof levels must be to stay separate),
 - M25's feature set.
 

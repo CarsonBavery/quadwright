@@ -7,8 +7,11 @@ part, a matching pocket to subtract from the base plate.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import trimesh
 from shapely.affinity import translate
+from shapely.geometry.base import BaseGeometry
 
 from quadwright.mesh.extrude import extrude_box
 from quadwright.model import Joint, Part
@@ -26,6 +29,40 @@ DOWEL_DIAMETER_MM = 3.0
 # sits exactly coplanar with the face it's added to or cut from -- same
 # trick as fab/coupon.py's pocket cutter (built POCKET_DEPTH_MM + 1.0 deep).
 _OVERSHOOT_MM = 1.0
+
+
+def placed_pocket(part: Part) -> BaseGeometry:
+    """Where a part cuts into the base, in campus mm: its pocket, or its footprint if none."""
+    pocket = part.joint.pocket_shape if part.joint is not None else None
+    shape: BaseGeometry = part.footprint_local if pocket is None else pocket
+    return translate(shape, xoff=part.position_on_base[0], yoff=part.position_on_base[1])
+
+
+def part_mesh(part: Part) -> trimesh.Trimesh:
+    """The finished part: its building block with the joint on the underside."""
+    return extrude_box(part.footprint_local, part.height_mm).union(boss_for_joint(part.joint))
+
+
+def cut_pockets(base: trimesh.Trimesh, parts: Sequence[Part]) -> trimesh.Trimesh:
+    """The base with every part's landing pad and pocket (or dowel holes) cut into it.
+
+    Works for flat and terrain bases alike: each part says how high it
+    sits and what has to be cleared (quadwright.joinery.seating).
+    """
+    if not parts:
+        return base
+    sky_mm = float(base.bounds[1][2]) + _OVERSHOOT_MM
+    cutters = [pocket_cutter_for_part(part) for part in parts]
+    cutters += [pad_cutter_for_part(part, sky_mm) for part in parts if part.pad_shape is not None]
+    return base.difference(cutters)
+
+
+def pad_cutter_for_part(part: Part, sky_mm: float) -> trimesh.Trimesh:
+    """Everything above the part's flat landing pad, up to `sky_mm`, in base-plate mm (FR-24)."""
+    x, y = part.position_on_base
+    cutter = extrude_box(translate(part.pad_shape, xoff=x, yoff=y), sky_mm - part.seat_mm)
+    cutter.apply_translation([0, 0, part.seat_mm])
+    return cutter
 
 
 def boss_for_joint(joint: Joint, pocket_depth_mm: float = POCKET_DEPTH_MM) -> trimesh.Trimesh:
@@ -49,19 +86,18 @@ def boss_for_joint(joint: Joint, pocket_depth_mm: float = POCKET_DEPTH_MM) -> tr
     return boss
 
 
-def pocket_cutter_for_part(
-    part: Part, base_top_mm: float, pocket_depth_mm: float = POCKET_DEPTH_MM
-) -> trimesh.Trimesh:
+def pocket_cutter_for_part(part: Part, pocket_depth_mm: float = POCKET_DEPTH_MM) -> trimesh.Trimesh:
     """The cutter to subtract from the base plate, in base-plate mm.
 
-    `base_top_mm` is the base plate's flat top surface -- this only makes
-    sense for a flat base (see cli.py's terrain_grid check), not a sloped
-    terrain block. Tenon: the part's full (nominal, unshrunk) footprint,
-    at `part.position_on_base`. Dowels: a hole at each dowel point, at
-    full `DOWEL_DIAMETER_MM` (unshrunk, unlike the matching boss pin).
+    Cut down from the flat surface the part stands on, `part.seat_mm`: the
+    top of a flat base, or the part's landing pad on terrain. Tenon: `joint.pocket_shape`, at
+    `part.position_on_base`. It is rounded for the bit, so the part's own
+    sharper corners cover it and no gap shows around the building.
+    Dowels: a hole at each dowel point, at full `DOWEL_DIAMETER_MM`
+    (unshrunk, unlike the matching boss pin).
     """
     offset_x, offset_y = part.position_on_base
-    floor_z = base_top_mm - pocket_depth_mm
+    floor_z = part.seat_mm - pocket_depth_mm
     height_mm = pocket_depth_mm + _OVERSHOOT_MM
     joint = part.joint
 
@@ -73,8 +109,8 @@ def pocket_cutter_for_part(
         ]
         return trimesh.util.concatenate(holes)
 
-    footprint = translate(part.footprint_local, xoff=offset_x, yoff=offset_y)
-    cutter = extrude_box(footprint, height_mm)
+    pocket = translate(joint.pocket_shape, xoff=offset_x, yoff=offset_y)
+    cutter = extrude_box(pocket, height_mm)
     cutter.apply_translation([0, 0, floor_z])
     return cutter
 
