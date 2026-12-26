@@ -13,11 +13,15 @@ from quadwright.mesh.extrude import extrude_box
 from quadwright.model import Joint, Part, Tier
 
 FOOTPRINT = box(0, 0, 20, 20)
+POCKET = box(1, 1, 19, 19)  # not the footprint, so tests can tell which one was used
 
 
 def _tenon_joint(clearance_mm: float = 0.1) -> Joint:
     return Joint(
-        kind="tenon", clearance_mm=clearance_mm, tenon_shape=FOOTPRINT.buffer(-clearance_mm)
+        kind="tenon",
+        clearance_mm=clearance_mm,
+        tenon_shape=POCKET.buffer(-clearance_mm),
+        pocket_shape=POCKET,
     )
 
 
@@ -55,12 +59,12 @@ def test_fr19_boss_unions_cleanly_onto_the_part():
     assert part_mesh.volume > box_mesh.volume
 
 
-def test_fr19_pocket_cutter_uses_the_nominal_footprint_at_the_part_s_position():
+def test_fr19_pocket_cutter_uses_the_joint_s_pocket_at_the_part_s_position():
     part = _part(_tenon_joint())
     cutter = pocket_cutter_for_part(part, base_top_mm=6.0)
     offset_x, offset_y = part.position_on_base
-    assert cutter.bounds[0][:2] == pytest.approx((offset_x, offset_y))
-    assert cutter.bounds[1][:2] == pytest.approx((offset_x + 20.0, offset_y + 20.0))
+    assert cutter.bounds[0][:2] == pytest.approx((offset_x + 1.0, offset_y + 1.0))
+    assert cutter.bounds[1][:2] == pytest.approx((offset_x + 19.0, offset_y + 19.0))
 
 
 def test_fr19_dowel_pocket_cutter_has_two_separate_holes():

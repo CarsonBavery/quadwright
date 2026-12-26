@@ -40,7 +40,8 @@ class Joint:
 
     kind: Literal["tenon", "dowels"]
     clearance_mm: float
-    tenon_shape: Any = None  # shapely Polygon, part-local mm
+    tenon_shape: Any = None  # shapely Polygon or MultiPolygon, part-local mm
+    pocket_shape: Any = None  # same, for the matching pocket: the tenon plus clearance
     dowel_points: tuple[tuple[float, float], ...] = ()
 
 
@@ -49,7 +50,7 @@ class Setup:
     """One way the blank sits in the corner-stop jig."""
 
     index: int
-    face_up: Literal["top", "north", "south", "east", "west"]
+    face_up: Literal["top", "bottom", "north", "south", "east", "west"]
     mesh_path: str | None = None
 
 

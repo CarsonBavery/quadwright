@@ -306,7 +306,7 @@ def test_fr10_build_refuses_a_partially_fetched_lidar_cache(tmp_path, monkeypatc
     assert "quadwright fetch" in result.output
 
 
-def test_fr26_build_reports_the_check_without_failing_but_check_exits_1(tmp_path, monkeypatch):
+def test_fr25_a_flat_kit_passes_its_own_check(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     _cache_fixture_buildings(tmp_path)
     _write_species_config(tmp_path)
@@ -315,13 +315,27 @@ def test_fr26_build_reports_the_check_without_failing_but_check_exits_1(tmp_path
     built = runner.invoke(app, ["build", config])
     checked = runner.invoke(app, ["check", config])
 
-    # Today's square-cornered tenons don't fit, so the kit fails its check.
-    # Once M18 lands, this test should expect a pass instead.
+    assert "Check passed" in built.output, built.output
+    assert checked.exit_code == 0
+
+
+def test_fr26_build_reports_a_failed_check_without_failing_but_check_exits_1(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    config = _config_with_outputs(tmp_path, ["part_stl"])
+    leftover = tmp_path / "outputs" / "example-university" / "parts" / "part-9999.stl"
+    leftover.parent.mkdir(parents=True)
+    leftover.write_bytes(b"from an earlier build")
+
+    built = runner.invoke(app, ["build", config])
+    checked = runner.invoke(app, ["check", config])
+
     assert built.exit_code == 0, built.output
     assert "Check FAILED" in built.output
     assert checked.exit_code == 1
     report = tmp_path / "outputs" / "example-university" / "check_report.txt"
-    assert "tenon-doesnt-fit" in report.read_text(encoding="utf-8")
+    assert "stl-leftover" in report.read_text(encoding="utf-8")
 
 
 def test_fr26_check_without_a_build_fails_with_a_hint(tmp_path, monkeypatch):

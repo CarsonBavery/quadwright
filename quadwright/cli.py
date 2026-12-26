@@ -17,7 +17,7 @@ from quadwright.check.rules import check_kit
 from quadwright.config import CampusConfig, load_config, load_species_config
 from quadwright.export.kit import KitVersionError, load_kit, write_kit
 from quadwright.export.scene import build_campus_scene, place_buildings, write_glb
-from quadwright.fab.coupon import build_coupon, build_manifest
+from quadwright.fab.coupon import DEFAULT_TOOL_DIAMETER_MM, build_coupon, build_manifest
 from quadwright.geo.footprints import (
     campus_bbox_local,
     focus_area_local,
@@ -503,7 +503,12 @@ def _build_base(
 
 
 @app.command()
-def coupon(species: str = typer.Option("maple", help="Wood species")) -> None:
+def coupon(
+    species: str = typer.Option("maple", help="Wood species"),
+    tool_diameter: float = typer.Option(
+        DEFAULT_TOOL_DIAMETER_MM, min=0.1, max=19.0, help="Bit you'll cut it with, in mm"
+    ),
+) -> None:
     """Generate the tolerance-test coupon: a pocket blank and matching test tenons (FR-17).
 
     Cut both, test-fit each tenon in its pocket, and record the
@@ -511,7 +516,7 @@ def coupon(species: str = typer.Option("maple", help="Wood species")) -> None:
     configs/species/<species>.yaml's clearance_mm -- that measured
     value is what M5 Joinery is blocked on.
     """
-    coupon_result = build_coupon()
+    coupon_result = build_coupon(tool_diameter_mm=tool_diameter)
     out_dir = Path("outputs") / "coupon" / species
     out_dir.mkdir(parents=True, exist_ok=True)
 

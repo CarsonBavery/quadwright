@@ -22,10 +22,17 @@ import manifold3d
 import numpy as np
 import trimesh
 from shapely import STRtree
-from shapely.affinity import translate
-from shapely.geometry import MultiPolygon, Point
+from shapely.affinity import rotate, translate
+from shapely.geometry import Point
 from shapely.geometry.base import BaseGeometry
+from shapely.ops import unary_union
 
+from quadwright.joinery.milling import (
+    TOLERANCE_MM,
+    outside_as_milled,
+    pocket_as_milled,
+    tenon_fits,
+)
 from quadwright.model import FabSpec, Joint, Kit, Part
 
 Severity = Literal["error", "warning"]
@@ -34,15 +41,14 @@ Severity = Literal["error", "warning"]
 # of base left standing between two pockets is reported as a warning.
 THIN_WALL_MM = 1.0
 
-# PLACEHOLDER: a pocket missing more than this share of its area once the
-# round bit has cut it is reported as "can't be cut" rather than as a
-# corner-fit problem.
-MAX_UNREACHABLE_SHARE = 0.10
+# PLACEHOLDER: a tenon under less than this share of its part is reported
+# as a warning, since the rest of the part only rests on the base.
+MIN_SUPPORT_SHARE = 0.5
 
-# 10 microns: ignore overlaps smaller than this. They come from drawing
-# arcs as short straight segments, not from anything a mill would show.
-_TOLERANCE_MM = 0.01
-_ARC_SEGMENTS = 32
+# PLACEHOLDER: a part that can be twisted this far in its pocket is
+# reported as a warning. ADR-0004 wants parts that can't rotate, but a
+# small tenon rounded for the bit is nearly a circle.
+MAX_TWIST_DEG = 5.0
 
 
 @dataclass(frozen=True)
@@ -53,30 +59,6 @@ class Finding:
     severity: Severity
     message: str
     part_id: str | None = None
-
-
-def pocket_as_milled(shape: BaseGeometry, tool_radius_mm: float) -> BaseGeometry:
-    """The part of a pocket outline a round bit can really clear.
-
-    Shrinking by the bit's radius gives everywhere the bit's *center* can
-    go; growing back by the same radius gives everything it then sweeps.
-    Inside corners come out rounded, and any neck narrower than the bit
-    disappears. (This shrink-then-grow is called a morphological opening.)
-    """
-    return shape.buffer(-tool_radius_mm).buffer(tool_radius_mm, quad_segs=_ARC_SEGMENTS)
-
-
-def tenon_as_milled(shape: BaseGeometry, tool_radius_mm: float) -> BaseGeometry:
-    """The tenon left standing after a round bit cuts around the outside of it.
-
-    The mirror image of a pocket: here the bit is outside the shape, so
-    the *notch* of an L-shaped tenon keeps a fillet of wood the bit can't
-    get into, while outside corners come out sharp. (Grow-then-shrink: a
-    morphological closing.)
-    """
-    return shape.buffer(tool_radius_mm, quad_segs=_ARC_SEGMENTS).buffer(
-        -tool_radius_mm, quad_segs=_ARC_SEGMENTS
-    )
 
 
 def check_kit(kit: Kit, out_dir: str | Path) -> list[Finding]:
@@ -144,68 +126,76 @@ def _check_dowels(part: Part, joint: Joint, fab: FabSpec) -> Iterator[Finding]:
             part.id,
         )
     # Growing the footprint by the tolerance forgives float noise at its edge.
-    footprint = part.footprint_local.buffer(_TOLERANCE_MM)
+    footprint = part.footprint_local.buffer(TOLERANCE_MM)
     holes = [Point(p).buffer(fab.dowel_diameter_mm / 2) for p in joint.dowel_points]
     if not holes or not all(footprint.contains(hole) for hole in holes):
         yield Finding("joint-off-part", "error", "a dowel is not fully under the part", part.id)
 
 
 def _check_tenon(part: Part, joint: Joint, fab: FabSpec) -> Iterator[Finding]:
-    tenon = joint.tenon_shape
-    footprint = part.footprint_local
-    if tenon is None or tenon.is_empty:
-        yield Finding("joint-off-part", "error", "the tenon shrank away to nothing", part.id)
+    tenon, pocket = joint.tenon_shape, joint.pocket_shape
+    body = part.footprint_local
+    if tenon is None or tenon.is_empty or pocket is None or pocket.is_empty:
+        yield Finding("joint-off-part", "error", "there is no tenon or no pocket", part.id)
         return
-    if not footprint.buffer(_TOLERANCE_MM).contains(tenon):
-        yield Finding("joint-off-part", "error", "the tenon sticks out past the part", part.id)
+    if not body.buffer(TOLERANCE_MM).contains(unary_union([tenon, pocket])):
+        yield Finding("joint-off-part", "error", "the joint sticks out past the part", part.id)
 
     radius_mm = fab.tool_diameter_mm / 2
-    bit_centers = footprint.buffer(-radius_mm)
-    if bit_centers.is_empty:
+    reachable = pocket_as_milled(pocket, radius_mm)
+    if reachable.is_empty:
         yield Finding(
             "pocket-uncuttable", "error", "the bit doesn't fit anywhere in the pocket", part.id
         )
         return
-    if isinstance(bit_centers, MultiPolygon):
-        yield Finding(
-            "pocket-uncuttable",
-            "error",
-            f"a neck narrower than the bit splits the pocket into {len(bit_centers.geoms)}",
-            part.id,
-        )
-        return
-    pocket = pocket_as_milled(footprint, radius_mm)
-    unreachable = footprint.difference(pocket).area / footprint.area
-    if unreachable > MAX_UNREACHABLE_SHARE:
-        yield Finding(
-            "pocket-uncuttable",
-            "error",
-            f"the bit can't reach {unreachable:.0%} of the pocket",
-            part.id,
-        )
-        return
-
-    # Only asked of pockets that can be cut: otherwise every uncuttable
-    # pocket would be reported twice for the same cause.
-    clash = tenon_as_milled(tenon, radius_mm).difference(pocket.buffer(_TOLERANCE_MM))
-    if clash.area > 1e-6:
+    if not tenon_fits(pocket, tenon, radius_mm):
         yield Finding(
             "tenon-doesnt-fit",
             "error",
             "the bit's round corners leave wood where the tenon and pocket meet",
             part.id,
         )
+        return
+
+    support = tenon.area / body.area
+    if support < MIN_SUPPORT_SHARE:
+        yield Finding(
+            "small-tenon", "warning", f"the tenon is under only {support:.0%} of the part", part.id
+        )
+    cut_pocket = reachable.buffer(TOLERANCE_MM)
+    if any(
+        cut_pocket.contains(rotate(tenon, degrees, origin=tenon.centroid))
+        for degrees in (MAX_TWIST_DEG, -MAX_TWIST_DEG)
+    ):
+        yield Finding(
+            "can-twist",
+            "warning",
+            f"the part can turn {MAX_TWIST_DEG:g} degrees or more in its pocket",
+            part.id,
+        )
+
+
+def _check_body(part: Part, fab: FabSpec) -> Iterator[Finding]:
+    left_standing = outside_as_milled(part.footprint_local, fab.tool_diameter_mm / 2)
+    if left_standing.difference(part.footprint_local.buffer(TOLERANCE_MM)).area > 1e-6:
+        yield Finding(
+            "body-uncuttable",
+            "error",
+            "the part has a notch or gap the bit can't get into, so it won't look as drawn",
+            part.id,
+        )
 
 
 _PART_RULES: tuple[Callable[[Part, FabSpec], Iterator[Finding]], ...] = (
     _check_setups,
+    _check_body,
     _check_joint,
 )
 
 
 def _check_placement(kit: Kit) -> Iterator[Finding]:
     """Where parts sit: inside the base outline, clear of each other."""
-    outline = kit.base_plate.buffer(_TOLERANCE_MM)
+    outline = kit.base_plate.buffer(TOLERANCE_MM)
     placed = [
         translate(p.footprint_local, xoff=p.position_on_base[0], yoff=p.position_on_base[1])
         for p in kit.parts
@@ -214,6 +204,7 @@ def _check_placement(kit: Kit) -> Iterator[Finding]:
         if not outline.contains(footprint):
             yield Finding("off-base", "error", "the part hangs over the edge of the base", part.id)
 
+    pockets = [_placed_pocket(p) for p in kit.parts]
     # The tree narrows each part's neighbors to the few nearby, instead of
     # measuring every pair on campus.
     tree = STRtree(placed)
@@ -225,7 +216,8 @@ def _check_placement(kit: Kit) -> Iterator[Finding]:
             if footprint.intersection(placed[j]).area > 1e-6:
                 yield Finding("overlap", "error", f"overlaps {other}", kit.parts[i].id)
                 continue
-            gap_mm = footprint.distance(placed[j])
+            # Between the pockets, not the buildings: the pockets are what thin the base.
+            gap_mm = pockets[i].distance(pockets[j])
             if gap_mm < THIN_WALL_MM:
                 yield Finding(
                     "thin-wall",
@@ -233,6 +225,13 @@ def _check_placement(kit: Kit) -> Iterator[Finding]:
                     f"only {gap_mm:.2f} mm of base between this pocket and {other}'s",
                     kit.parts[i].id,
                 )
+
+
+def _placed_pocket(part: Part) -> BaseGeometry:
+    """The part's pocket on the base, or its footprint if the joint isn't a tenon."""
+    pocket = part.joint.pocket_shape if part.joint is not None else None
+    shape: BaseGeometry = part.footprint_local if pocket is None else pocket
+    return translate(shape, xoff=part.position_on_base[0], yoff=part.position_on_base[1])
 
 
 def _check_stls(kit: Kit, out_dir: Path) -> Iterator[Finding]:

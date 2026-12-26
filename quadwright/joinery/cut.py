@@ -56,9 +56,11 @@ def pocket_cutter_for_part(
 
     `base_top_mm` is the base plate's flat top surface -- this only makes
     sense for a flat base (see cli.py's terrain_grid check), not a sloped
-    terrain block. Tenon: the part's full (nominal, unshrunk) footprint,
-    at `part.position_on_base`. Dowels: a hole at each dowel point, at
-    full `DOWEL_DIAMETER_MM` (unshrunk, unlike the matching boss pin).
+    terrain block. Tenon: `joint.pocket_shape`, at
+    `part.position_on_base`. It is rounded for the bit, so the part's own
+    sharper corners cover it and no gap shows around the building.
+    Dowels: a hole at each dowel point, at full `DOWEL_DIAMETER_MM`
+    (unshrunk, unlike the matching boss pin).
     """
     offset_x, offset_y = part.position_on_base
     floor_z = base_top_mm - pocket_depth_mm
@@ -73,8 +75,8 @@ def pocket_cutter_for_part(
         ]
         return trimesh.util.concatenate(holes)
 
-    footprint = translate(part.footprint_local, xoff=offset_x, yoff=offset_y)
-    cutter = extrude_box(footprint, height_mm)
+    pocket = translate(joint.pocket_shape, xoff=offset_x, yoff=offset_y)
+    cutter = extrude_box(pocket, height_mm)
     cutter.apply_translation([0, 0, floor_z])
     return cutter
 

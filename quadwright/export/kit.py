@@ -18,7 +18,8 @@ from quadwright.model import FabSpec, Joint, Kit, Part, Setup, Tier
 
 # Raise this whenever a change here would make an older kit.json unreadable
 # or misleading. Files from before versions existed have no such key.
-SCHEMA_VERSION = 1
+# 2: joints carry pocket_shape, since it is no longer the part's footprint.
+SCHEMA_VERSION = 2
 
 
 class KitVersionError(ValueError):
@@ -69,11 +70,12 @@ def _part_from_dict(data: dict[str, Any]) -> Part:
 
 
 def _joint_from_dict(data: dict[str, Any]) -> Joint:
-    tenon = data["tenon_shape"]
+    tenon, pocket = data["tenon_shape"], data["pocket_shape"]
     return Joint(
         kind=data["kind"],
         clearance_mm=data["clearance_mm"],
         tenon_shape=shape(tenon) if tenon is not None else None,
+        pocket_shape=shape(pocket) if pocket is not None else None,
         dowel_points=tuple((x, y) for x, y in data["dowel_points"]),
     )
 
@@ -111,6 +113,7 @@ def _joint_to_dict(joint: Joint) -> dict[str, Any]:
         "kind": joint.kind,
         "clearance_mm": joint.clearance_mm,
         "tenon_shape": mapping(joint.tenon_shape) if joint.tenon_shape is not None else None,
+        "pocket_shape": mapping(joint.pocket_shape) if joint.pocket_shape is not None else None,
         "dowel_points": [list(p) for p in joint.dowel_points],
     }
 

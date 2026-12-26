@@ -67,11 +67,11 @@ Today a terrain base gets no joinery and parts sink into slopes.
 - For each part, flatten a **landing pad** into the terrain: cut the base down to a plane at `min_height_under` within the part outline (plus a small apron), then cut the pocket into that flat floor. This replaces the `terrain_grid is None` special case in `cli.build`.
 - Reuses `GroundHeightLookup.min_height_under`. The cutting reuses `pocket_cutter_for_part` with `base_top_mm` per part.
 
-### M18 Tool-radius geometry (FR-25)
-A round bit leaves a radius of `tool.radius_mm` in every inside corner of a pocket.
-
-- Either cut **dogbone reliefs** at the pocket's inside corners, or **round the tenon's outside corners** to match. *Fabrication decision: Carson picks.*
-- Add an `as_cut(shape, tool)` helper (a morphological opening by the tool radius). Use it in the check and in `model_png`, so the preview shows the shape the mill can actually make.
+### M18 Tool-radius geometry (FR-25, ADR-0008) - done
+Pockets and tenons share one outline rounded to the bit, at outside and inside
+corners. Parts show the fillets the bit leaves, every part has an underside
+setup, and the coupon is rounded the same way. District kits on flat bases pass
+`quadwright check`. Still open: small parts whose near-round tenons can twist.
 
 ### M20 Repeatability harness (FR-27)
 - **CI:** an end-to-end test on a fixture mini-campus (`tests/fixtures/` geojson plus synthetic LAS written in-test, as `test_lidar` already does) through `build` and then `check`, asserting zero errors.
@@ -93,12 +93,12 @@ Most of the visible "not a block" effect, cheaply:
 - **OSM `building:part`** ways with `height`/`min_height` (towers, wings, podiums) become separate stacked extrusions. They're already in the Overpass results; `load_buildings` just doesn't read them.
 - **LIDAR height zones:** rasterize each building's class-6 points at the resolvable cell size, cluster the heights into a few levels, then union the cells per level into polygons (shapely only, no new dependency) and extrude them stepped. Zones smaller than the budget merge into their neighbors.
 
-### M23 Measured roof surfaces (FR-30, ADR-0008)
+### M23 Measured roof surfaces (FR-30, ADR-0009)
 A 3-axis mill cutting a part's top is a heightfield machine, and LIDAR is
 a heightfield. So for big parts, mill the top as the DSM clipped to the
 footprint, smoothed to the tool radius. This is real detail with nothing
 to estimate. Mesh it the same way `build_terrain_plate` builds terrain,
-and clip it with manifold3d. ADR-0008 records that part tops stop being
+and clip it with manifold3d. ADR-0009 records that part tops stop being
 flat boxes.
 
 ### M24 Parametric roofs (rules) (FR-31)
@@ -138,7 +138,7 @@ Per CLAUDE.md ("ask rather than guess" on fabrication):
 | When | Decision |
 | --- | --- |
 | M17 | pad apron width; whether pads may cut below the 23 mm floor |
-| M18 | dogbone reliefs vs rounded tenons |
+| M18 | how to stop small parts twisting: accept it, make them deeper, or drop them |
 | M21 | finishing bit size; vertical exaggeration for district kits (1.5x now, copied from the whole campus) |
 
 ## Good hands-on pieces (learning mode)

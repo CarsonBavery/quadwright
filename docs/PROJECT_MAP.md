@@ -25,7 +25,7 @@ configs/campuses/<c>.yaml --load_config--> CampusConfig
         v
   mesh/scale.py       compute_scale_mm_per_m, scale_buildings -> footprints_mm, heights_mm (campus mm)
         v
-  parts/merge.py      build_parts: group_nearby_buildings -> group_footprint -> drop narrower_than_tool
+  parts/merge.py      build_parts: group_nearby_buildings -> group_footprint -> body_outline -> drop narrower_than_tool
         |   parts/tiers.py assign_tier, parts/setups.py assign_setups,
         |   joinery/tenons.py build_joint (needs SpeciesConfig.clearance_mm)
         v                  list[Part]  (part-local mm)
@@ -81,12 +81,13 @@ then cut to it. `HeightGrid` values sit *on* grid points, not in cell corners.
 | `parts/merge.py` | buildings -> Parts (ADR-0006) | `group_nearby_buildings` (flood fill, gap <= `tiers.merge_gap_mm` in model mm), `group_footprint` (closing + bridges -> always one Polygon), `narrower_than_tool` (dropped; CLI lists them as buildings in no part), `build_parts` | `tests/parts/test_merge.py` |
 | `parts/district.py` | campus-shaped district bases (ADR-0007) | `select_district`, `District`, `outline_around`, `OUTLINE_REACH_MM` | `tests/parts/test_district.py` |
 | `parts/tiers.py` | tier rule | `assign_tier`: override > height > rotate threshold -> ROTATED; narrow side < merge threshold -> MERGE; else BLOCK | `tests/parts/test_tiers.py` |
-| `parts/setups.py` | tier -> setups | `assign_setups` (BLOCK: top; ROTATED/HERO: top + 4 sides) | `tests/parts/test_setups.py` |
+| `parts/setups.py` | tier -> setups | `assign_setups` (BLOCK/MERGE: top + bottom; ROTATED/HERO: top + 4 sides + bottom) | `tests/parts/test_setups.py` |
 | `parts/report.py` / `sheets.py` | text outputs | `build_tier_report` (+ skipped buildings section), `build_setup_sheets` | `tests/parts/test_report.py`, `test_sheets.py` |
-| `joinery/tenons.py` | joint *decision* | `build_joint`, `MissingClearanceError`, `_needs_dowel_fallback`, `_pins_fit` (dowels only if both holes fit; else tenon), `DOWEL_FALLBACK_BELOW_TOOL_DIAMETERS`, `_dowel_points` (#36) | `tests/joinery/test_tenons.py` |
+| `joinery/tenons.py` | joint *decision* | `build_joint`, `MissingClearanceError`, `_needs_dowel_fallback`, `_pins_fit` (dowels only if both holes fit and the bit can cut them; else tenon), `DOWEL_FALLBACK_BELOW_TOOL_DIAMETERS`, `_dowel_points` (#36) | `tests/joinery/test_tenons.py` |
+| `joinery/milling.py` | what a round bit leaves (FR-25, ADR-0008) | `pocket_as_milled` (opening), `outside_as_milled` (closing), `body_outline`, `joint_outline` (shared by pocket and tenon), `tenon_fits`, `has_room_for_bit`, `TOLERANCE_MM` | `tests/joinery/test_milling.py` |
 | `joinery/cut.py` | joint *geometry* (the only booleans besides coupon) | `boss_for_joint`, `pocket_cutter_for_part`, `POCKET_DEPTH_MM`, `DOWEL_DIAMETER_MM`, `_OVERSHOOT_MM` | `tests/joinery/test_cut.py` |
 | `fab/coupon.py` | clearance test piece | `build_coupon`, `build_manifest`, `DEFAULT_CLEARANCES_MM` | `tests/fab/test_coupon.py` |
-| `check/rules.py` | manufacturability rules (FR-26) | `check_kit`, `Finding`, `pocket_as_milled` (opening), `tenon_as_milled` (closing), `THIN_WALL_MM`, `MAX_UNREACHABLE_SHARE` | `tests/check/test_rules.py` |
+| `check/rules.py` | manufacturability rules (FR-26) | `check_kit`, `Finding`, `THIN_WALL_MM`, `MIN_SUPPORT_SHARE`, `MAX_TWIST_DEG` | `tests/check/test_rules.py` |
 | `check/report.py` | check_report.txt | `summarize`, `build_check_report` | `tests/check/test_report.py` |
 | `export/kit.py` | kit.json reader and writer | `write_kit`, `load_kit`, `SCHEMA_VERSION` (raise it when the format changes), `KitVersionError` | `tests/export/test_kit.py` |
 | `export/scene.py` (#34) | assembled campus | `PlacedBuilding`, `seat_building`, `place_buildings`, `build_campus_scene`, `write_glb`, `WALNUT_RGBA`, `MAPLE_SHADES_RGBA` | `tests/export/test_scene.py` |
@@ -107,7 +108,7 @@ classifier planned, `pip install -e ".[ml]"` adds scikit-learn).
 | `_CLOSING_MARGIN_MM` | 0.01 | `parts/merge.py` |
 | `ROOF_PERCENTILE` / `GROUND_PERCENTILE` | 70 / 5 | `resolve/lidar_heights.py` |
 | `MIN_ROOF_POINTS` / `MIN_RELATIVE_DENSITY` | 10 / 0.5 | `resolve/lidar_heights.py` |
-| `THIN_WALL_MM` / `MAX_UNREACHABLE_SHARE` | 1.0 / 0.10 (placeholders) | `check/rules.py` |
+| `THIN_WALL_MM` / `MIN_SUPPORT_SHARE` / `MAX_TWIST_DEG` | 1.0 / 0.5 / 5 (placeholders, warnings only) | `check/rules.py` |
 | `campus.focus.rim_mm` / `OUTLINE_REACH_MM` | 10 / 20 (looks, not measured) | campus YAML / `parts/district.py` |
 | terrain cell size | `tool.diameter_mm / scale_mm_per_m` (~22 m at UNC) | `cli._load_terrain_grid` |
 | coupon | 20 mm pockets, 10 mm deep, 0.05-0.25 clearances | `fab/coupon.py` |
@@ -117,7 +118,7 @@ classifier planned, `pip install -e ".[ml]"` adds scikit-learn).
 | Campus | Config | Scale | 3.175 mm bit = | Cached data | Built |
 | --- | --- | --- | --- | --- | --- |
 | example-university | synthetic, no boundary/LIDAR | -- | -- | -- | CI validate only |
-| unc-charlotte | `NC_Phase_4..._Mecklenburg_2016` | ~1:7000 | ~22 m real | OSM + boundary + LIDAR | full build: 286 buildings -> 109 parts, 70 dropped; base stock 33.6 mm |
+| unc-charlotte | `NC_Phase_4..._Mecklenburg_2016` | ~1:7000 | ~22 m real | OSM + boundary + LIDAR | full build: 286 buildings -> 75 parts, 123 dropped (flat base); stock was 33.6 mm with LIDAR |
 | unc-charlotte, `focus: core` | `unc-charlotte-core.yaml`, same data | ~1:2800 | ~9 m real | shared with unc-charlotte | flat base only so far: 117 buildings -> 55 parts |
 | uw-madison | `WI_5County_B24` | ~1:9600 | ~30 m real | OSM + boundary + LIDAR (17 tiles; first fetch was rate-limited at 3) | `preview` only |
 
@@ -127,10 +128,11 @@ cache. Tests never touch the network: fixtures are
 
 ## Known gaps (see docs/ROADMAP.md)
 
-- 70 of UNC's 286 buildings drop out at a 3.175 mm bit (narrower than ~22 m real).
+- 123 of UNC's 286 buildings drop out at whole-campus scale (no room for a ~22 m wide bit).
 - Terrain bases get no pockets (`build` warns and skips), so the real campuses have no joinery.
 - Parts are seated at `min_height_under` and sink into slopes. There is no flat landing pad.
-- Joints ignore the tool radius on both pocket and tenon corners, so no real campus passes `quadwright check` yet (see docs/PRODUCT_REPORT.md).
+- District kits pass `quadwright check` only on flat bases; terrain bases fail it for having no pockets.
+- Small parts with near-round tenons can twist in their pockets (`can-twist` warnings).
 - Every roof is flat. `roofs.engine` and `RoofShape` are unused. `Part.grain_axis`/`rotation_deg` are never set.
 - Only `check` reads `kit.json`. Exporters still use the Parts `cli.build` holds in memory.
 

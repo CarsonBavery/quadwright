@@ -142,7 +142,12 @@ def test_fr13_report_passes_through_unchanged(tmp_path):
 
 
 def test_fr26_load_kit_gives_back_exactly_what_was_written(tmp_path):
-    tenon = Joint(kind="tenon", clearance_mm=0.15, tenon_shape=Polygon([(1, 1), (9, 1), (9, 9)]))
+    tenon = Joint(
+        kind="tenon",
+        clearance_mm=0.15,
+        tenon_shape=Polygon([(1, 1), (9, 1), (9, 9)]),
+        pocket_shape=BASE_PLATE,
+    )
     dowels = Joint(kind="dowels", clearance_mm=0.1, dowel_points=((1.0, 2.0), (3.0, 4.0)))
     kit = Kit(
         campus="example-university",

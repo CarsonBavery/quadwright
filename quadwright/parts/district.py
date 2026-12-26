@@ -18,6 +18,7 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from quadwright.config import Scale, Tiers
+from quadwright.joinery.milling import body_outline
 from quadwright.mesh.scale import compute_scale_mm_per_m, to_model_mm
 from quadwright.model import Building
 from quadwright.parts.merge import group_footprint, group_nearby_buildings, narrower_than_tool
@@ -137,7 +138,10 @@ def _outline_of_millable(
     bump around a shed that isn't in the kit.
     """
     groups = group_nearby_buildings(district, footprints_mm, tiers.merge_gap_mm)
-    parts = [group_footprint(g, footprints_mm, tiers.merge_gap_mm) for g in groups]
+    parts = [
+        body_outline(group_footprint(g, footprints_mm, tiers.merge_gap_mm), tool_diameter_mm)
+        for g in groups
+    ]
     millable = [p for p in parts if not narrower_than_tool(p, tool_diameter_mm)]
     if not millable:
         raise ValueError("every building in campus.focus.bbox is narrower than the tool")
