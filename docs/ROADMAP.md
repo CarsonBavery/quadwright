@@ -52,8 +52,9 @@ this tool at this scale cut it?" (M21). That keeps goal 2 from breaking goal 1.
 - **FR-23 merge rule (ADR-0006), replacing M16 plinths and M19:** merge only at ≤ `tiers.merge_gap_mm` (0.5 mm). Every part is one polygon (closing + bridges). Parts narrower than the bit are dropped and listed.
 
 ### M15 `quadwright check`: the manufacturability gate (FR-26)
-A new `quadwright/check/` stage reads `kit.json` and the STLs, and `build`
-runs it at the end (non-zero exit on errors). Every later milestone adds
+**Built, report-only.** The `quadwright/check/` stage reads `kit.json` and the STLs.
+`build` runs it at the end without failing; `quadwright check` exits 1 on errors.
+Make `build` fail too once the first real kit passes. Every later milestone adds
 its own rules here. That's how the "consistently" part of the goal gets enforced.
 
 - Add `load_kit()` so the check reads the contract and doesn't re-derive anything (CLAUDE.md: kit.json is the contract).

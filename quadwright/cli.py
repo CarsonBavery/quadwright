@@ -12,13 +12,20 @@ from pydantic import ValidationError
 from shapely.geometry import Polygon
 
 from quadwright import __version__
+from quadwright.check.report import build_check_report, summarize
+from quadwright.check.rules import check_kit
 from quadwright.config import CampusConfig, load_config, load_species_config
-from quadwright.export.kit import write_kit
+from quadwright.export.kit import KitVersionError, load_kit, write_kit
 from quadwright.export.scene import build_campus_scene, place_buildings, write_glb
 from quadwright.fab.coupon import build_coupon, build_manifest
 from quadwright.geo.footprints import campus_bbox_local, load_buildings, load_campus_boundary
 from quadwright.geo.render import render_footprints, render_heightmap, render_model
-from quadwright.joinery.cut import boss_for_joint, pocket_cutter_for_part
+from quadwright.joinery.cut import (
+    DOWEL_DIAMETER_MM,
+    POCKET_DEPTH_MM,
+    boss_for_joint,
+    pocket_cutter_for_part,
+)
 from quadwright.joinery.tenons import MissingClearanceError
 from quadwright.mesh.extrude import (
     BASE_PLATE_THICKNESS_MM,
@@ -33,7 +40,7 @@ from quadwright.mesh.terrain import (
     GroundSurface,
     build_terrain_plate,
 )
-from quadwright.model import Building, Kit
+from quadwright.model import Building, FabSpec, Kit
 from quadwright.parts.merge import build_parts
 from quadwright.parts.report import build_tier_report
 from quadwright.parts.sheets import build_setup_sheets
@@ -351,11 +358,71 @@ def build(config: Path = ConfigArg) -> None:
         base_plate=base_outline_mm,
         parts=parts,
         report=report,
+        fab=FabSpec(
+            tool_diameter_mm=cfg.tool.diameter_mm,
+            tool_type=cfg.tool.type,
+            scale_mm_per_m=scale_mm_per_m,
+            vertical_exaggeration=cfg.scale.vertical_exaggeration,
+            base_floor_mm=BASE_PLATE_THICKNESS_MM,
+            pocket_depth_mm=POCKET_DEPTH_MM,
+            dowel_diameter_mm=DOWEL_DIAMETER_MM,
+            # Asks the config, not terrain_grid: that is only loaded when an
+            # output needs it, but a LIDAR campus never gets pockets.
+            pockets_cut=cfg.campus.lidar_project is None,
+        ),
+        outputs=tuple(cfg.outputs),
     )
-    kit_path = write_kit(kit, Path("data/interim") / cfg.campus.name / "kit.json")
+    kit_path = write_kit(kit, _kit_path(cfg))
     typer.secho(f"Wrote {kit_path}", fg=typer.colors.GREEN)
 
     typer.echo(f"{len(parts)} part(s) from {len(buildings)} building(s).")
+
+    # Report-only for now (FR-26): no real campus passes yet, and failing
+    # the build would block the work of fixing that. `quadwright check`
+    # does exit non-zero, for scripts that want a gate.
+    _run_check(cfg)
+
+
+def _kit_path(cfg: CampusConfig) -> Path:
+    return Path("data/interim") / cfg.campus.name / "kit.json"
+
+
+def _run_check(cfg: CampusConfig) -> bool:
+    """Check the kit on disk, write check_report.txt, and say whether it had no errors."""
+    kit = load_kit(_kit_path(cfg))
+    out_dir = Path("outputs") / cfg.campus.name
+    findings = check_kit(kit, out_dir)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report_path = out_dir / "check_report.txt"
+    report_path.write_text(build_check_report(kit, findings), encoding="utf-8")
+    passed = not any(f.severity == "error" for f in findings)
+    typer.secho(
+        f"Check {'passed' if passed else 'FAILED'}: {summarize(kit, findings)}. See {report_path}",
+        fg=typer.colors.GREEN if passed else typer.colors.YELLOW,
+    )
+    return passed
+
+
+@app.command()
+def check(config: Path = ConfigArg) -> None:
+    """Check that the last build could be milled and assembled (FR-26).
+
+    Reads kit.json and the STLs, writes outputs/<campus>/check_report.txt,
+    and exits 1 if there are errors. Warnings don't fail it.
+    """
+    cfg = load_config(config)
+    if not _kit_path(cfg).exists():
+        typer.secho(f"No kit built for {cfg.campus.name}.", fg=typer.colors.RED, err=True)
+        typer.echo(f"Run first: quadwright build {config}", err=True)
+        raise typer.Exit(code=1)
+    try:
+        passed = _run_check(cfg)
+    except KitVersionError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+    if not passed:
+        raise typer.Exit(code=1)
 
 
 def _load_terrain_grid(cfg: CampusConfig, scale_mm_per_m: float) -> HeightGrid:

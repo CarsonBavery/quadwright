@@ -2,6 +2,7 @@ import json
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 import trimesh
 import yaml
@@ -9,6 +10,7 @@ from typer.testing import CliRunner
 
 from quadwright.cli import app
 from quadwright.mesh.extrude import BASE_PLATE_THICKNESS_MM
+from quadwright.resolve.terrain import HeightGrid
 
 runner = CliRunner()
 EXAMPLE = str(Path(__file__).parents[1] / "configs" / "campuses" / "example-university.yaml")
@@ -301,3 +303,60 @@ def test_fr10_build_refuses_a_partially_fetched_lidar_cache(tmp_path, monkeypatc
     assert result.exit_code == 1
     assert "only 1 of 3 LIDAR tiles" in result.output
     assert "quadwright fetch" in result.output
+
+
+def test_fr26_build_reports_the_check_without_failing_but_check_exits_1(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    config = _config_with_outputs(tmp_path, ["part_stl", "base_stl"])
+
+    built = runner.invoke(app, ["build", config])
+    checked = runner.invoke(app, ["check", config])
+
+    # Today's square-cornered tenons don't fit, so the kit fails its check.
+    # Once M18 lands, this test should expect a pass instead.
+    assert built.exit_code == 0, built.output
+    assert "Check FAILED" in built.output
+    assert checked.exit_code == 1
+    report = tmp_path / "outputs" / "example-university" / "check_report.txt"
+    assert "tenon-doesnt-fit" in report.read_text(encoding="utf-8")
+
+
+def test_fr26_check_without_a_build_fails_with_a_hint(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["check", EXAMPLE])
+    assert result.exit_code == 1
+    assert "quadwright build" in result.output
+
+
+def test_fr26_check_asks_for_a_rebuild_when_kit_json_is_old(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    kit_path = tmp_path / "data" / "interim" / "example-university" / "kit.json"
+    kit_path.parent.mkdir(parents=True)
+    kit_path.write_text(json.dumps({"campus": "example-university", "parts": []}))
+    result = runner.invoke(app, ["check", EXAMPLE])
+    assert result.exit_code == 1
+    assert "build` again" in result.output.replace("\n", " ")
+
+
+def test_fr26_a_terrain_base_fails_the_check_for_having_no_pockets(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    # Flat 8x8 ground, standing in for real LIDAR. It covers less than the
+    # campus outline, so the base comes out short too.
+    grid = HeightGrid(np.full((8, 8), 200.0), (0.0, 0.0), 10.0)
+    monkeypatch.setattr("quadwright.cli._load_terrain_grid", lambda cfg, scale: grid)
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["campus"]["lidar_project"] = "FAKE_STATE/FAKE_County_2020"
+    data["outputs"] = ["base_stl"]
+    config = tmp_path / "terrain.yaml"
+    config.write_text(yaml.safe_dump(data))
+
+    result = runner.invoke(app, ["build", str(config)])
+
+    assert result.exit_code == 0, result.output
+    report = (tmp_path / "outputs" / "example-university" / "check_report.txt").read_text()
+    assert "no-pockets" in report
+    assert "base-too-small" in report

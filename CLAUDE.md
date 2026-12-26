@@ -52,4 +52,6 @@ Done: M0-M14, M5 Joinery, FR-20/21. Open stack: #39 base floor -> #40
 merge rule -> #41 dowels-only-when-they-fit -> #42 LIDAR retry/manifest.
 unc-charlotte builds clean: 109 parts, all STLs watertight, 33.6mm stock.
 uw-madison LIDAR is only partly fetched (USGS 429 quota); re-run fetch.
-Next: Phase 1 of docs/ROADMAP.md, starting with M15 `quadwright check`.
+M15 `quadwright check` (FR-26) is built and report-only: no campus passes yet.
+Next: district kits (M21) with an outline that follows the campus, then M18 joints.
+Reasons and order: docs/PRODUCT_REPORT.md.

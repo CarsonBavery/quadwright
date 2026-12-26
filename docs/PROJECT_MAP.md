@@ -33,6 +33,9 @@ configs/campuses/<c>.yaml --load_config--> CampusConfig
   outputs/<c>/  parts/*.stl, base.stl, heightmap.png, tier_report.txt, setup_sheets.txt,
                 model.glb, model.png (#34), footprints.png (preview)
   data/interim/<c>/kit.json   always written (export/kit.py write_kit) -- the contract
+        | load_kit
+        v
+  check/rules.py      check_kit (kit.json + STLs) -> outputs/<c>/check_report.txt (FR-26)
 ```
 
 Everything orchestrates in `quadwright/cli.py` `build()`. Stages never
@@ -57,9 +60,9 @@ uses its bounds.
 
 | File | Owns | Key symbols | Tests |
 | --- | --- | --- | --- |
-| `model.py` | domain types, no heavy imports | `Building`, `Part`, `Joint`, `Setup`, `Kit`, `Tier` (MERGE 0, BLOCK 1, ROTATED 2, HERO 3), `HeightSource`, `RoofShape` | via others |
+| `model.py` | domain types, no heavy imports | `Building`, `Part`, `Joint`, `Setup`, `Kit`, `FabSpec` (tool, scale, depths a kit was built with), `Tier` (MERGE 0, BLOCK 1, ROTATED 2, HERO 3), `HeightSource`, `RoofShape` | via others |
 | `config.py` | YAML schema (pydantic, `extra="forbid"`) | `CampusConfig` (campus, scale, tool, materials, heights, tiers, roofs, outputs), `OutputKind`, `load_config`, `SpeciesConfig`, `load_species_config` | `tests/test_config.py` |
-| `cli.py` | typer app, `build` orchestration | `validate`, `fetch`, `preview`, `audit`, `build`, `coupon`; stubs `jig`, `sheets` (`_planned`); helpers `_load_campus_buildings`, `_cached_lidar_paths`, `_load_terrain_grid`, `_build_base` | `tests/test_cli.py` |
+| `cli.py` | typer app, `build` orchestration | `validate`, `fetch`, `preview`, `audit`, `build` (runs the check, report-only), `check` (exits 1 on errors), `coupon`; stubs `jig`, `sheets` (`_planned`); helpers `_load_campus_buildings`, `_cached_lidar_paths`, `_load_terrain_grid`, `_build_base`, `_run_check`, `_kit_path` | `tests/test_cli.py` |
 | `sources/osm.py` | Overpass/Nominatim via osmnx, cache-if-exists | `fetch_buildings`, `fetch_campus_boundary` | `tests/sources/test_osm.py` (mocked) |
 | `sources/lidar.py` | USGS 3DEP tiles: `.vpc` index + `0_file_download_links.txt` | `fetch_campus_lidar` (writes `lidar/tiles.json` manifest first), `cached_lidar_tiles` (raises `IncompleteLidarError` on a partial set), `_download` (retries 429/5xx, `Retry-After` or 10-160 s backoff), `_download_once` (`.part` then rename) | `tests/sources/test_lidar.py` |
 | `geo/footprints.py` | normalize + reproject + boundary filter | `load_buildings`, `_in_campus_scope` (centroid-in-boundary OR `historic=*` OR named include), `load_campus_boundary`, `campus_bbox_local`, `utm_crs_for_bbox` | `tests/geo/test_footprints.py` |
@@ -77,7 +80,9 @@ uses its bounds.
 | `joinery/tenons.py` | joint *decision* | `build_joint`, `MissingClearanceError`, `_needs_dowel_fallback`, `_pins_fit` (dowels only if both holes fit; else tenon), `DOWEL_FALLBACK_BELOW_TOOL_DIAMETERS`, `_dowel_points` (#36) | `tests/joinery/test_tenons.py` |
 | `joinery/cut.py` | joint *geometry* (the only booleans besides coupon) | `boss_for_joint`, `pocket_cutter_for_part`, `POCKET_DEPTH_MM`, `DOWEL_DIAMETER_MM`, `_OVERSHOOT_MM` | `tests/joinery/test_cut.py` |
 | `fab/coupon.py` | clearance test piece | `build_coupon`, `build_manifest`, `DEFAULT_CLEARANCES_MM` | `tests/fab/test_coupon.py` |
-| `export/kit.py` | kit.json writer (no reader yet) | `write_kit`, `_part_to_dict`, `_joint_to_dict` | `tests/export/test_kit.py` |
+| `check/rules.py` | manufacturability rules (FR-26) | `check_kit`, `Finding`, `pocket_as_milled` (opening), `tenon_as_milled` (closing), `THIN_WALL_MM`, `MAX_UNREACHABLE_SHARE` | `tests/check/test_rules.py` |
+| `check/report.py` | check_report.txt | `summarize`, `build_check_report` | `tests/check/test_report.py` |
+| `export/kit.py` | kit.json reader and writer | `write_kit`, `load_kit`, `SCHEMA_VERSION` (raise it when the format changes), `KitVersionError` | `tests/export/test_kit.py` |
 | `export/scene.py` (#34) | assembled campus | `PlacedBuilding`, `seat_building`, `place_buildings`, `build_campus_scene`, `write_glb`, `WALNUT_RGBA`, `MAPLE_SHADES_RGBA` | `tests/export/test_scene.py` |
 
 Empty placeholder packages: `notebooks/`, `ml/` (README only, roof
@@ -96,6 +101,7 @@ classifier planned, `pip install -e ".[ml]"` adds scikit-learn).
 | `_CLOSING_MARGIN_MM` | 0.01 | `parts/merge.py` |
 | `ROOF_PERCENTILE` / `GROUND_PERCENTILE` | 70 / 5 | `resolve/lidar_heights.py` |
 | `MIN_ROOF_POINTS` / `MIN_RELATIVE_DENSITY` | 10 / 0.5 | `resolve/lidar_heights.py` |
+| `THIN_WALL_MM` / `MAX_UNREACHABLE_SHARE` | 1.0 / 0.10 (placeholders) | `check/rules.py` |
 | terrain cell size | `tool.diameter_mm / scale_mm_per_m` (~22 m at UNC) | `cli._load_terrain_grid` |
 | coupon | 20 mm pockets, 10 mm deep, 0.05-0.25 clearances | `fab/coupon.py` |
 
@@ -116,9 +122,9 @@ cache. Tests never touch the network: fixtures are
 - 70 of UNC's 286 buildings drop out at a 3.175 mm bit (narrower than ~22 m real).
 - Terrain bases get no pockets (`build` warns and skips), so the real campuses have no joinery.
 - Parts are seated at `min_height_under` and sink into slopes. There is no flat landing pad.
-- Pocket inside corners ignore tool radius (no dogbone/corner relief).
+- Joints ignore the tool radius on both pocket and tenon corners, so no real campus passes `quadwright check` yet (see docs/PRODUCT_REPORT.md).
 - Every roof is flat. `roofs.engine` and `RoofShape` are unused. `Part.grain_axis`/`rotation_deg` are never set.
-- `kit.json` has no reader, so exporters still re-derive Parts in `cli.build`.
+- Only `check` reads `kit.json`. Exporters still use the Parts `cli.build` holds in memory.
 
 ## Workflow facts
 

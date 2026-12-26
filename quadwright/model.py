@@ -70,6 +70,20 @@ class Part:
     setups: tuple[Setup, ...] = ()
 
 
+@dataclass(frozen=True)
+class FabSpec:
+    """The fabrication settings a kit was built with, so kit.json explains itself (FR-26)."""
+
+    tool_diameter_mm: float
+    tool_type: str
+    scale_mm_per_m: float
+    vertical_exaggeration: float
+    base_floor_mm: float  # least wood under any point of the base
+    pocket_depth_mm: float
+    dowel_diameter_mm: float
+    pockets_cut: bool  # False for a terrain base, which gets no pockets yet
+
+
 @dataclass
 class Kit:
     """The complete output of one build; serialized to data/interim/kit.json."""
@@ -78,3 +92,5 @@ class Kit:
     base_plate: Any  # shapely Polygon, model mm
     parts: list[Part] = field(default_factory=list)
     report: dict[str, Any] = field(default_factory=dict)
+    fab: FabSpec | None = None
+    outputs: tuple[str, ...] = ()  # the config's `outputs:` this build wrote

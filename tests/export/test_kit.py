@@ -2,10 +2,11 @@
 
 import json
 
+import pytest
 from shapely.geometry import Polygon
 
-from quadwright.export.kit import write_kit
-from quadwright.model import Joint, Kit, Part, Setup, Tier
+from quadwright.export.kit import KitVersionError, load_kit, write_kit
+from quadwright.model import FabSpec, Joint, Kit, Part, Setup, Tier
 
 BASE_PLATE = Polygon([(0, 0), (100, 0), (100, 80), (0, 80)])
 
@@ -28,7 +29,15 @@ def test_fr13_writes_valid_json_with_top_level_keys(tmp_path):
     path = write_kit(kit, tmp_path / "kit.json")
 
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert set(data.keys()) == {"campus", "base_plate", "parts", "report"}
+    assert set(data.keys()) == {
+        "schema_version",
+        "campus",
+        "base_plate",
+        "parts",
+        "report",
+        "fab",
+        "outputs",
+    }
     assert data["campus"] == "example-university"
 
 
@@ -130,3 +139,30 @@ def test_fr13_report_passes_through_unchanged(tmp_path):
 
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["report"] == {"building_count": 42, "part_count": 7}
+
+
+def test_fr26_load_kit_gives_back_exactly_what_was_written(tmp_path):
+    tenon = Joint(kind="tenon", clearance_mm=0.15, tenon_shape=Polygon([(1, 1), (9, 1), (9, 9)]))
+    dowels = Joint(kind="dowels", clearance_mm=0.1, dowel_points=((1.0, 2.0), (3.0, 4.0)))
+    kit = Kit(
+        campus="example-university",
+        base_plate=BASE_PLATE,
+        parts=[
+            _part(joint=tenon, setups=(Setup(index=0, face_up="top"),)),
+            _part(id="part-0001", joint=dowels, tier=Tier.HERO),
+            _part(id="part-0002"),
+        ],
+        report={"building_count": 3},
+        fab=FabSpec(3.175, "flat_end_mill", 0.4, 1.5, 23.0, 2.0, 3.0, True),
+        outputs=("part_stl",),
+    )
+
+    assert load_kit(write_kit(kit, tmp_path / "kit.json")) == kit
+
+
+def test_fr26_load_kit_refuses_a_file_from_before_versions(tmp_path):
+    path = tmp_path / "kit.json"
+    path.write_text(json.dumps({"campus": "old", "parts": []}))
+
+    with pytest.raises(KitVersionError, match="quadwright build"):
+        load_kit(path)
