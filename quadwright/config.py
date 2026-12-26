@@ -21,6 +21,7 @@ OutputKind = Literal[
     "tier_report",
     "model_glb",  # FR-21: the assembled campus as a 3D file (glTF binary)
     "model_png",  # FR-21: a rendered picture of the same assembled campus
+    "assembly_map",  # FR-35: a printable PDF of which part goes where
 ]
 
 

@@ -40,4 +40,12 @@ tiers:
 roofs:
   engine: rules
 
-outputs: [part_stl, base_stl, heightmap, setup_sheets, tier_report, model_glb, model_png]
+outputs:
+  - part_stl
+  - base_stl
+  - heightmap
+  - setup_sheets
+  - tier_report
+  - model_glb
+  - model_png
+  - assembly_map

@@ -17,11 +17,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import trimesh
 from shapely.geometry import MultiPolygon, Polygon
 
+from quadwright.export.credits import OSM_CREDIT
 from quadwright.mesh.extrude import extrude_box
 from quadwright.mesh.terrain import GroundSurface
 from quadwright.model import Building, Part
@@ -141,8 +143,13 @@ def write_glb(scene: trimesh.Scene, path: str | Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     exported = scene.copy()
     exported.apply_transform(_MM_Z_UP_TO_M_Y_UP)
-    path.write_bytes(exported.export(file_type="glb"))
+    path.write_bytes(exported.export(file_type="glb", tree_postprocessor=_add_credit))
     return path
+
+
+def _add_credit(tree: dict[str, Any]) -> None:
+    """Fill in glTF's own copyright field, which viewers show with the model's details."""
+    tree["asset"]["copyright"] = OSM_CREDIT
 
 
 def _colored(mesh: trimesh.Trimesh, rgba: tuple[int, int, int, int]) -> trimesh.Trimesh:

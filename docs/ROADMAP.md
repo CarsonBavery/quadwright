@@ -127,7 +127,8 @@ roofs and stepped massing in `model_png`, and still passes `check`.
 
 ## Phase 3: Kit experience
 - V-bit **part IDs** engraved on each tenon bottom and its matching pocket floor.
-- An assembly map PDF/PNG with part outlines numbered on the base.
+- **Done (FR-35):** an assembly map PDF with part outlines numbered on the base, and a parts list.
+- **Done (FR-36):** OpenStreetMap and USGS credit in every output folder and on the pictures.
 - Implement the `sheets` command (per-setup drawings) and the `jig` command (corner-stop jig, already in `Setup`).
 - Set `Part.grain_axis` along each part's long axis.
 

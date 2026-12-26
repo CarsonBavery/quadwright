@@ -15,6 +15,8 @@ from quadwright import __version__
 from quadwright.check.report import build_check_report, summarize
 from quadwright.check.rules import check_kit
 from quadwright.config import CampusConfig, load_config, load_species_config
+from quadwright.export.assembly_map import write_assembly_map
+from quadwright.export.credits import build_credits, credit_line
 from quadwright.export.kit import KitVersionError, load_kit, write_kit
 from quadwright.export.scene import build_campus_scene, place_buildings, write_glb
 from quadwright.fab.coupon import DEFAULT_TOOL_DIAMETER_MM, build_coupon, build_manifest
@@ -218,6 +220,8 @@ def build(config: Path = ConfigArg) -> None:
     otherwise, rather than failing the whole build). setup_sheets: a
     per-part machining checklist, from each part's tier-derived Setups
     (FR-16) -- the plan, not yet rendered per-setup drawings.
+    assembly_map: a printable PDF of which part goes where (FR-35).
+    CREDITS.txt always gets written, for the map data (FR-36).
     model_glb / model_png: the assembled campus -- base plus every
     building at its own position, height, and ground level (FR-21) -- as
     a 3D file at real physical size, and as a rendered picture.
@@ -417,12 +421,28 @@ def build(config: Path = ConfigArg) -> None:
     kit_path = write_kit(kit, _kit_path(cfg))
     typer.secho(f"Wrote {kit_path}", fg=typer.colors.GREEN)
 
+    uses_lidar = cfg.campus.lidar_project is not None
+    if "assembly_map" in cfg.outputs:
+        names = {b.osm_id: b.name for b in kit_buildings}
+        map_path = write_assembly_map(
+            kit, names, out_dir / "assembly_map.pdf", credit_line(uses_lidar)
+        )
+        typer.secho(f"Wrote {map_path}", fg=typer.colors.GREEN)
+    _write_credits(out_dir, cfg)
+
     typer.echo(f"{len(parts)} part(s) from {len(buildings)} building(s).")
 
     # Report-only for now (FR-26): no real campus passes yet, and failing
     # the build would block the work of fixing that. `quadwright check`
     # does exit non-zero, for scripts that want a gate.
     _run_check(load_kit(kit_path), out_dir)
+
+
+def _write_credits(out_dir: Path, cfg: CampusConfig) -> None:
+    """Always written, whatever `outputs:` says: the data's license asks for it (FR-36)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    text = build_credits(out_dir.name, cfg.campus.lidar_project is not None)
+    (out_dir / "CREDITS.txt").write_text(text, encoding="utf-8")
 
 
 def _kit_path(cfg: CampusConfig) -> Path:
@@ -572,6 +592,7 @@ def testpiece(config: Path = ConfigArg) -> None:
     (out_dir / "cut_sheet.txt").write_text(
         build_cut_sheet(piece, cfg.materials.base), encoding="utf-8"
     )
+    _write_credits(out_dir, cfg)
     write_kit(kit, Path("data/interim") / kit.campus / "kit.json")
     _write_coupon(out_dir / "coupon", cfg.tool.diameter_mm)
     typer.secho(f"Wrote {len(kit.parts)} parts and a base to {out_dir}", fg=typer.colors.GREEN)
