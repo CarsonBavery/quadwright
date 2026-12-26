@@ -302,3 +302,11 @@ def test_fr10_retries_a_dropped_connection(tmp_path, monkeypatch):
 
     assert paths[0].read_bytes() == b"fake laz bytes"
     assert sleeps == [10]
+
+
+def test_fr10_cached_tiles_refuses_tiles_from_another_project(tmp_path):
+    manifest = {"project": "OLD_STATE/OLD_County", "tiles": []}
+    (tmp_path / lidar.MANIFEST_NAME).write_text(json.dumps(manifest))
+    assert lidar.cached_lidar_tiles(tmp_path, "OLD_STATE/OLD_County") == []
+    with pytest.raises(lidar.IncompleteLidarError, match="another lidar_project"):
+        lidar.cached_lidar_tiles(tmp_path, "NEW_STATE/NEW_County")

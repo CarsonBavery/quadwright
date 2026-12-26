@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -153,9 +153,11 @@ class Materials(_Strict):
 
 
 class Heights(_Strict):
-    default_m: float = Field(default=12.0, gt=0)
+    default_m: float = Field(default=12.0, gt=0, allow_inf_nan=False)
     meters_per_level: float = Field(default=3.5, gt=0)
-    overrides: dict[str, float] = Field(default_factory=dict)
+    overrides: dict[str, Annotated[float, Field(gt=0, allow_inf_nan=False)]] = Field(
+        default_factory=dict
+    )
 
 
 class Tiers(_Strict):
@@ -184,6 +186,13 @@ class Tiers(_Strict):
 
 class Roofs(_Strict):
     engine: Literal["rules", "ml"] = "rules"
+
+    @field_validator("engine")
+    @classmethod
+    def _built(cls, v: str) -> str:
+        if v == "ml":  # accepting it would build plain flat roofs and say nothing
+            raise ValueError("roofs.engine: ml isn't built yet (ROADMAP M25); use rules")
+        return v
 
 
 class CampusConfig(_Strict):
@@ -220,9 +229,18 @@ class SpeciesConfig(_Strict):
     notes: str = ""
 
 
+class UnknownSpeciesError(ValueError):
+    """Raised for a wood with no file in configs/species."""
+
+
 def load_species_config(species: str, species_dir: str | Path = "configs/species") -> SpeciesConfig:
     """Read and validate `<species_dir>/<species>.yaml`. Raises pydantic.ValidationError."""
     path = Path(species_dir) / f"{species}.yaml"
+    if not path.exists():
+        known = ", ".join(sorted(p.stem for p in Path(species_dir).glob("*.yaml"))) or "none"
+        raise UnknownSpeciesError(
+            f"there is no {path} for the wood '{species}' (known woods: {known})"
+        )
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path} must contain a YAML mapping at the top level")

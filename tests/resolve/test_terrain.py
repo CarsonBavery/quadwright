@@ -9,7 +9,12 @@ import pytest
 from shapely.geometry import Point, box
 
 from quadwright.geo.footprints import campus_bbox_local, utm_crs_for_bbox
-from quadwright.resolve.terrain import HeightGrid, build_height_grid, ignore_ground_outside
+from quadwright.resolve.terrain import (
+    HeightGrid,
+    _fill_empty_cells,
+    build_height_grid,
+    ignore_ground_outside,
+)
 
 EXAMPLE_BBOX = (-80.000, 35.000, -79.990, 35.008)  # same campus as tests/geo/test_footprints.py
 
@@ -194,3 +199,13 @@ def test_fr28_ground_outside_the_base_does_not_set_the_lowest_point():
     trimmed = ignore_ground_outside(HeightGrid(heights, (0.0, 0.0), 10.0), box(0, 0, 50, 50))
     assert trimmed.heights_m.min() == 95.0
     assert trimmed.heights_m[2, 2] == 95.0
+
+
+def test_fr10_gaps_are_filled_from_beside_them_not_from_across_campus():
+    # B3: the ground is 10 m beside each gap and 100 m on the opposite edge,
+    # which must not leak around. Every edge, since the old bug hit only some.
+    heights = np.array([[100.0, 50.0, 10.0, np.nan]])
+    for row in (heights, heights[:, ::-1], heights.T, heights.T[::-1]):
+        grid = row.copy()
+        _fill_empty_cells(grid)
+        assert grid[np.isnan(row)].tolist() == [10.0]

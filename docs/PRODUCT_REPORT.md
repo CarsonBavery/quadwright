@@ -5,7 +5,7 @@ because `main` is four PRs behind the real state of the work.
 
 Since then: the check (step 1), district kits (step 3), joints that fit (step 4), files
 for the first test cut (step 5, `quadwright testpiece`; not cut yet), terrain joinery
-(step 6), and fixes B1, B2 and B4 are done. The numbers below describe the kits before that work.
+(step 6), and fixes B1 to B4 and B6 to B10 are done. The numbers below describe the kits before that work.
 
 ## Summary
 

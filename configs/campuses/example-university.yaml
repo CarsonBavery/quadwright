@@ -43,7 +43,7 @@ tiers:
     "Clock Tower": 3           # hero building
 
 roofs:
-  engine: rules                # rules | ml
+  engine: rules                # ml is planned, not built
 
 # Pick any of: part_stl, base_stl, heightmap, setup_sheets, tier_report,
 # model_glb (the assembled campus in 3D -- opens in Windows 3D Viewer,

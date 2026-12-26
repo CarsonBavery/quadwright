@@ -174,8 +174,11 @@ def _fill_empty_cells(heights: np.ndarray, max_passes: int = 100) -> None:
         missing = np.isnan(heights)
         if not missing.any():
             return
-        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            neighbor = np.roll(heights, (dr, dc), axis=(0, 1))
+        # A border of "no data" around the grid, so a cell on the edge has no
+        # neighbor out there. (np.roll would hand it the opposite edge of
+        # campus instead.) Copied once per pass, so each pass spreads one cell.
+        padded = np.pad(heights, 1, constant_values=np.nan)
+        for neighbor in (padded[:-2, 1:-1], padded[2:, 1:-1], padded[1:-1, :-2], padded[1:-1, 2:]):
             fillable = missing & ~np.isnan(neighbor) & np.isnan(heights)
             heights[fillable] = neighbor[fillable]
     heights[np.isnan(heights)] = np.nanmean(heights)

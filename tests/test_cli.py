@@ -323,19 +323,80 @@ def test_fr26_build_reports_a_failed_check_without_failing_but_check_exits_1(tmp
     monkeypatch.chdir(tmp_path)
     _cache_fixture_buildings(tmp_path)
     _write_species_config(tmp_path)
-    config = _config_with_outputs(tmp_path, ["part_stl"])
-    leftover = tmp_path / "outputs" / "example-university" / "parts" / "part-9999.stl"
-    leftover.parent.mkdir(parents=True)
-    leftover.write_bytes(b"from an earlier build")
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["tool"]["type"] = "v_bit"  # can't cut a straight-sided pocket
+    config = tmp_path / "v-bit.yaml"
+    config.write_text(yaml.safe_dump(data))
 
-    built = runner.invoke(app, ["build", config])
-    checked = runner.invoke(app, ["check", config])
+    built = runner.invoke(app, ["build", str(config)])
+    checked = runner.invoke(app, ["check", str(config)])
 
     assert built.exit_code == 0, built.output
     assert "Check FAILED" in built.output
     assert checked.exit_code == 1
     report = tmp_path / "outputs" / "example-university" / "check_report.txt"
-    assert "stl-leftover" in report.read_text(encoding="utf-8")
+    assert "tool-type" in report.read_text(encoding="utf-8")
+
+
+def test_fr06_rebuilding_clears_out_parts_from_a_larger_build(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    parts_dir = tmp_path / "outputs" / "example-university" / "parts"
+    parts_dir.mkdir(parents=True)
+    (parts_dir / "part-9999.stl").write_bytes(b"from an earlier build")
+    (parts_dir / "my-notes.txt").write_text("not ours to delete")
+
+    result = runner.invoke(app, ["build", _config_with_outputs(tmp_path, ["part_stl"])])
+
+    assert "Check passed" in result.output
+    assert not (parts_dir / "part-9999.stl").exists()
+    assert (parts_dir / "my-notes.txt").exists()
+
+
+def test_fr09_build_stops_when_the_campus_boundary_is_missing(tmp_path, monkeypatch):
+    # B8: it used to carry on without the filter, with off-campus buildings.
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["campus"]["boundary_query"] = "Example University"
+    config = tmp_path / "bounded.yaml"
+    config.write_text(yaml.safe_dump(data))
+
+    result = runner.invoke(app, ["build", str(config)])
+
+    assert result.exit_code == 1
+    assert "boundary.geojson is missing" in result.output.replace("\n", " ")
+    assert "quadwright fetch" in result.output
+
+
+def test_fr01_unknown_wood_stops_the_build_with_the_known_ones(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["materials"]["buildings"] = "mapel"
+    config = tmp_path / "typo.yaml"
+    config.write_text(yaml.safe_dump(data))
+
+    result = runner.invoke(app, ["build", str(config)])
+
+    assert result.exit_code == 1
+    assert "known woods: maple" in result.output
+
+
+def test_fr01_names_that_match_no_building_are_pointed_out(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    data = yaml.safe_load(Path(EXAMPLE).read_text())
+    data["heights"]["overrides"] = {"Old Mian": 28}
+    config = tmp_path / "typo.yaml"
+    config.write_text(yaml.safe_dump(data))
+
+    result = runner.invoke(app, ["audit", str(config)])
+
+    assert result.exit_code == 0
+    assert "heights.overrides has no effect for: Old Mian" in result.output
 
 
 def test_fr26_check_without_a_build_fails_with_a_hint(tmp_path, monkeypatch):

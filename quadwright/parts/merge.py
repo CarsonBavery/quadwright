@@ -113,7 +113,10 @@ def _group_tier(
     tiers: Tiers,
 ) -> Tier:
     height_mm = max(heights_mm[b.osm_id] for b in group)
-    name = next((b.name for b in group if b.name is not None), None)
+    # An override on any building in the group applies to the whole part, since
+    # it is all one block. With several, the most demanding tier wins.
+    overridden = [b.name for b in group if b.name is not None and b.name in tiers.overrides]
+    name = max(overridden, key=lambda n: tiers.overrides[n], default=None)
     return assign_tier(footprint, height_mm, name, tool_diameter_mm, tiers)
 
 
