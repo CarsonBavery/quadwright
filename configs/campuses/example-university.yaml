@@ -19,7 +19,7 @@ campus:
 
 scale:
   target_size_mm: [450, 300]   # or ratio: 2500, never both
-  vertical_exaggeration: 1.5
+  vertical_exaggeration: 1.5   # 1.0 is true height, recommended for district kits (campus.focus)
 
 tool:
   diameter_mm: 3.175

@@ -54,7 +54,7 @@ unc-charlotte (whole campus): 75 parts, 33.6mm stock.
 uw-madison LIDAR is only partly fetched (USGS 429 quota); re-run fetch.
 M15 `quadwright check` (FR-26) is built; `build` reports it but does not fail.
 District kits (FR-28, ADR-0007) are built: `campus.focus`, base shaped around its
-buildings, first config unc-charlotte-core.
+buildings, first config unc-charlotte-core, true height (1x, Carson 2026-12-26).
 M18 joints rounded to the bit on both sides (FR-25, ADR-0008, Carson 2026-12-26):
 district kits pass the check. `quadwright testpiece`
 (FR-34) makes the first trial cut. M17 landing pads and pockets on

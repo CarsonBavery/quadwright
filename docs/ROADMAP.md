@@ -144,7 +144,7 @@ Per CLAUDE.md ("ask rather than guess" on fabrication):
 | --- | --- |
 | M17 | gutter around buildings (one bit radius now); what to do about buildings lower than the hill beside them |
 | M18 | how to stop small parts twisting: accept it, make them deeper, or drop them |
-| M21 | finishing bit size; vertical exaggeration for district kits (1.5x now, copied from the whole campus) |
+| M21 | finishing bit size (district kits use true height, 1x: Carson, 2026-12-26) |
 
 ## Good hands-on pieces (learning mode)
 Each is about 5-10 lines with a real trade-off:

@@ -18,7 +18,7 @@ campus:
 
 scale:
   target_size_mm: [450, 300]
-  vertical_exaggeration: 1.5
+  vertical_exaggeration: 1.0   # true height: hills and buildings are big enough at district scale
 
 tool:
   diameter_mm: 3.175
