@@ -99,21 +99,29 @@ def joint_outline(
     Wings too thin for the bit get no pocket under them; they simply rest
     on the base. That can split the outline into several pegs, which is
     fine in one part -- unless two pegs are so close that the bit can't
-    pass between them, leaving wood that the pocket has no room for. Then
+    pass between them, leaving wood that the pocket has no room for. The
+    same goes for two that overlap at a waist narrower than the bit: they
+    meet in sharp notches the bit can't cut into the tenon. Then
     try the largest peg alone, and then rounder outlines, which move
-    pegs apart. If nothing fits, return the simplest attempt and let
-    `quadwright check` report it.
+    pegs apart, and keep the biggest that fits. If nothing does, return the
+    last attempt and let `quadwright check` report it.
     """
     outline: Polygon | MultiPolygon = Polygon()
+    fitting: list[Polygon | MultiPolygon] = []
     radius_mm = tool_diameter_mm / 2
     for factor in (1.0, 1.25, 1.5):
-        rounded = pocket_as_milled(body_mm, factor * (radius_mm + RADIUS_MARGIN_MM))
+        rounding_mm = factor * (radius_mm + RADIUS_MARGIN_MM)
+        rounded = pocket_as_milled(body_mm, rounding_mm)
         if not isinstance(rounded, Polygon | MultiPolygon) or rounded.is_empty:
             break  # too narrow for this much rounding
         candidates: list[Polygon | MultiPolygon] = [rounded]
-        if isinstance(rounded, MultiPolygon):
-            candidates.append(max(rounded.geoms, key=lambda peg: peg.area))
+        # Everywhere the bit's center can go. More than one piece means it can't
+        # travel between them, even if the pockets it cuts from each overlap.
+        reach = body_mm.buffer(-rounding_mm)
+        if isinstance(reach, MultiPolygon):
+            pegs = [piece.buffer(rounding_mm, quad_segs=_ARC_SEGMENTS) for piece in reach.geoms]
+            candidates.append(max(pegs, key=lambda peg: peg.area))
         for outline in candidates:
             if tenon_fits(outline, outline.buffer(-clearance_mm), radius_mm):
-                return outline
-    return outline
+                fitting.append(outline)
+    return max(fitting, key=lambda fit: fit.area) if fitting else outline

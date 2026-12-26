@@ -72,6 +72,22 @@ def test_fr25_pegs_too_close_for_the_bit_become_one():
         assert outline.area < split.area
 
 
+def test_fr25_overlapping_pegs_at_a_narrow_waist_become_one():
+    # A small building on UW-Madison: 2.9 mm across the middle. The bit can't
+    # pass through, but the round pockets on either side still overlap.
+    west = [(0, 0.15), (0.08, 1.88), (0.79, 2.53), (1.01, 2.95), (1.1, 3.42), (0.93, 4.19)]
+    north = [(0.65, 4.58), (0.23, 4.98), (0.3, 6.67), (4.38, 6.48)]
+    east = [(4.31, 4.95), (4.16, 4.41), (4.05, 2.05), (4.14, 1.54), (4.07, 0)]
+    waist = Polygon(west + north + east)
+    body = body_outline(waist, BIT)
+    both = pocket_as_milled(body, RADIUS + 0.02)
+    assert isinstance(both, Polygon)  # they look like one peg, but it doesn't fit
+    assert not tenon_fits(both, both.buffer(-CLEARANCE), RADIUS)
+    pocket = joint_outline(body, CLEARANCE, BIT)
+    assert tenon_fits(pocket, pocket.buffer(-CLEARANCE), RADIUS)
+    assert body.buffer(0.01).contains(pocket)
+
+
 def test_fr25_room_for_the_bit_is_about_the_shape_not_its_bounding_box():
     diagonal = Polygon([(0, 0), (1, 0), (20, 19), (20, 20), (19, 20), (0, 1)])
     assert not has_room_for_bit(diagonal, BIT)
