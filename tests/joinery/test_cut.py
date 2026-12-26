@@ -7,6 +7,9 @@ from quadwright.joinery.cut import (
     DOWEL_DIAMETER_MM,
     POCKET_DEPTH_MM,
     boss_for_joint,
+    cut_pockets,
+    part_mesh,
+    placed_pocket,
     pocket_cutter_for_part,
 )
 from quadwright.mesh.extrude import extrude_box
@@ -93,3 +96,23 @@ def test_fr19_dowel_boss_pin_is_smaller_than_the_matching_pocket_hole():
     hole_radius_mm = (hole.bounds[1][0] - hole.bounds[0][0]) / 2
     assert hole_radius_mm == pytest.approx(DOWEL_DIAMETER_MM / 2, abs=1e-3)
     assert pin_radius_mm < hole_radius_mm
+
+
+def test_fr34_placed_pocket_falls_back_to_the_footprint_without_a_pocket():
+    assert placed_pocket(_part(_tenon_joint())).bounds == (101, 51, 119, 69)
+    assert placed_pocket(_part(_dowel_joint())).bounds == (100, 50, 120, 70)
+
+
+def test_fr34_part_mesh_is_one_solid_with_the_tenon_below():
+    part = _part(_tenon_joint())
+    mesh = part_mesh(part)
+    assert mesh.is_watertight
+    assert mesh.bounds[0][2] == pytest.approx(-POCKET_DEPTH_MM)
+    assert mesh.bounds[1][2] == pytest.approx(part.height_mm)
+
+
+def test_fr34_cut_pockets_removes_each_pocket_and_nothing_else():
+    base = extrude_box(box(0, 0, 200, 200), 23.0)
+    cut = cut_pockets(base, [_part(_tenon_joint())], 23.0)
+    assert base.volume - cut.volume == pytest.approx(POCKET.area * POCKET_DEPTH_MM)
+    assert cut_pockets(base, [], 23.0) is base

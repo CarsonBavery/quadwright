@@ -22,13 +22,15 @@ import manifold3d
 import numpy as np
 import trimesh
 from shapely import STRtree
-from shapely.affinity import rotate, translate
+from shapely.affinity import translate
 from shapely.geometry import Point
-from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
+from quadwright.joinery.cut import placed_pocket
 from quadwright.joinery.milling import (
+    MAX_TWIST_DEG,
     TOLERANCE_MM,
+    can_twist,
     outside_as_milled,
     pocket_as_milled,
     tenon_fits,
@@ -44,11 +46,6 @@ THIN_WALL_MM = 1.0
 # PLACEHOLDER: a tenon under less than this share of its part is reported
 # as a warning, since the rest of the part only rests on the base.
 MIN_SUPPORT_SHARE = 0.5
-
-# PLACEHOLDER: a part that can be twisted this far in its pocket is
-# reported as a warning. ADR-0004 wants parts that can't rotate, but a
-# small tenon rounded for the bit is nearly a circle.
-MAX_TWIST_DEG = 5.0
 
 
 @dataclass(frozen=True)
@@ -162,11 +159,7 @@ def _check_tenon(part: Part, joint: Joint, fab: FabSpec) -> Iterator[Finding]:
         yield Finding(
             "small-tenon", "warning", f"the tenon is under only {support:.0%} of the part", part.id
         )
-    cut_pocket = reachable.buffer(TOLERANCE_MM)
-    if any(
-        cut_pocket.contains(rotate(tenon, degrees, origin=tenon.centroid))
-        for degrees in (MAX_TWIST_DEG, -MAX_TWIST_DEG)
-    ):
+    if can_twist(tenon, pocket, radius_mm):
         yield Finding(
             "can-twist",
             "warning",
@@ -204,7 +197,7 @@ def _check_placement(kit: Kit) -> Iterator[Finding]:
         if not outline.contains(footprint):
             yield Finding("off-base", "error", "the part hangs over the edge of the base", part.id)
 
-    pockets = [_placed_pocket(p) for p in kit.parts]
+    pockets = [placed_pocket(p) for p in kit.parts]
     # The tree narrows each part's neighbors to the few nearby, instead of
     # measuring every pair on campus.
     tree = STRtree(placed)
@@ -225,13 +218,6 @@ def _check_placement(kit: Kit) -> Iterator[Finding]:
                     f"only {gap_mm:.2f} mm of base between this pocket and {other}'s",
                     kit.parts[i].id,
                 )
-
-
-def _placed_pocket(part: Part) -> BaseGeometry:
-    """The part's pocket on the base, or its footprint if the joint isn't a tenon."""
-    pocket = part.joint.pocket_shape if part.joint is not None else None
-    shape: BaseGeometry = part.footprint_local if pocket is None else pocket
-    return translate(shape, xoff=part.position_on_base[0], yoff=part.position_on_base[1])
 
 
 def _check_stls(kit: Kit, out_dir: Path) -> Iterator[Finding]:

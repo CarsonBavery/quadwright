@@ -73,6 +73,12 @@ corners. Parts show the fillets the bit leaves, every part has an underside
 setup, and the coupon is rounded the same way. District kits on flat bases pass
 `quadwright check`. Still open: small parts whose near-round tenons can twist.
 
+### First real cut (FR-34) - files ready, not cut yet
+`quadwright testpiece <config>` takes a built kit's riskiest parts (closest pair,
+twistiest, most notched, tallest for its tenon), puts them on a small flat base,
+and writes a cut sheet to fill in. Its answers set `clearance_mm`, the thin-wall
+limit, tenon depth, and what to do about twisting parts.
+
 ### M20 Repeatability harness (FR-27)
 - **CI:** an end-to-end test on a fixture mini-campus (`tests/fixtures/` geojson plus synthetic LAS written in-test, as `test_lidar` already does) through `build` and then `check`, asserting zero errors.
 - **Local:** `scripts/regress.ps1` rebuilds every cached real campus and diffs a metrics table (parts, check errors, % measured heights, detail stats) against the last run, so a change that makes UNC worse is caught before merging.

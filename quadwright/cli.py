@@ -18,25 +18,30 @@ from quadwright.config import CampusConfig, load_config, load_species_config
 from quadwright.export.kit import KitVersionError, load_kit, write_kit
 from quadwright.export.scene import build_campus_scene, place_buildings, write_glb
 from quadwright.fab.coupon import DEFAULT_TOOL_DIAMETER_MM, build_coupon, build_manifest
+from quadwright.fab.testpiece import build_cut_sheet, build_test_piece
 from quadwright.geo.footprints import (
     campus_bbox_local,
     focus_area_local,
     load_buildings,
     load_campus_boundary,
 )
-from quadwright.geo.render import render_footprints, render_heightmap, render_model
+from quadwright.geo.render import (
+    render_footprints,
+    render_heightmap,
+    render_layout,
+    render_model,
+)
 from quadwright.joinery.cut import (
     DOWEL_DIAMETER_MM,
     POCKET_DEPTH_MM,
-    boss_for_joint,
-    pocket_cutter_for_part,
+    cut_pockets,
+    part_mesh,
 )
 from quadwright.joinery.tenons import MissingClearanceError
 from quadwright.mesh.extrude import (
     BASE_PLATE_THICKNESS_MM,
     base_stock_mm,
     build_base_plate,
-    extrude_box,
 )
 from quadwright.mesh.scale import compute_scale_mm_per_m, scale_buildings, to_model_mm
 from quadwright.mesh.terrain import (
@@ -296,8 +301,7 @@ def build(config: Path = ConfigArg) -> None:
         parts_dir = out_dir / "parts"
         parts_dir.mkdir(parents=True, exist_ok=True)
         for part in parts:
-            box = extrude_box(part.footprint_local, part.height_mm)
-            box.union(boss_for_joint(part.joint)).export(parts_dir / f"{part.id}.stl")
+            part_mesh(part).export(parts_dir / f"{part.id}.stl")
         typer.secho(f"Wrote {len(parts)} part STL(s) to {parts_dir}", fg=typer.colors.GREEN)
 
     # Loaded once, at most -- building it reads every cached LIDAR tile,
@@ -320,9 +324,7 @@ def build(config: Path = ConfigArg) -> None:
     if needs_base:
         base_mesh = _build_base(cfg, base_outline_m, origin_m, scale_mm_per_m, terrain_grid)
         if terrain_grid is None:
-            cutters = [pocket_cutter_for_part(part, BASE_PLATE_THICKNESS_MM) for part in parts]
-            if cutters:
-                base_mesh = base_mesh.difference(cutters)
+            base_mesh = cut_pockets(base_mesh, parts, BASE_PLATE_THICKNESS_MM)
         elif "base_stl" in cfg.outputs:
             typer.secho(
                 f"{cfg.campus.kit_name}'s base_stl is a contoured terrain block; skipping "
@@ -419,17 +421,15 @@ def build(config: Path = ConfigArg) -> None:
     # Report-only for now (FR-26): no real campus passes yet, and failing
     # the build would block the work of fixing that. `quadwright check`
     # does exit non-zero, for scripts that want a gate.
-    _run_check(cfg)
+    _run_check(load_kit(kit_path), out_dir)
 
 
 def _kit_path(cfg: CampusConfig) -> Path:
     return Path("data/interim") / cfg.campus.kit_name / "kit.json"
 
 
-def _run_check(cfg: CampusConfig) -> bool:
-    """Check the kit on disk, write check_report.txt, and say whether it had no errors."""
-    kit = load_kit(_kit_path(cfg))
-    out_dir = Path("outputs") / cfg.campus.kit_name
+def _run_check(kit: Kit, out_dir: Path) -> bool:
+    """Check a kit and its STLs, write check_report.txt, and return True if it had no errors."""
     findings = check_kit(kit, out_dir)
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -451,17 +451,22 @@ def check(config: Path = ConfigArg) -> None:
     and exits 1 if there are errors. Warnings don't fail it.
     """
     cfg = load_config(config)
+    kit = _load_built_kit(cfg, config)
+    if not _run_check(kit, Path("outputs") / cfg.campus.kit_name):
+        raise typer.Exit(code=1)
+
+
+def _load_built_kit(cfg: CampusConfig, config: Path) -> Kit:
+    """The kit.json the last `build` wrote, or exit with what to run if there isn't one."""
     if not _kit_path(cfg).exists():
         typer.secho(f"No kit built for {cfg.campus.kit_name}.", fg=typer.colors.RED, err=True)
         typer.echo(f"Run first: quadwright build {config}", err=True)
         raise typer.Exit(code=1)
     try:
-        passed = _run_check(cfg)
+        return load_kit(_kit_path(cfg))
     except KitVersionError as exc:
         typer.secho(str(exc), fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
-    if not passed:
-        raise typer.Exit(code=1)
 
 
 def _load_terrain_grid(
@@ -516,8 +521,11 @@ def coupon(
     configs/species/<species>.yaml's clearance_mm -- that measured
     value is what M5 Joinery is blocked on.
     """
+    _write_coupon(Path("outputs") / "coupon" / species, tool_diameter)
+
+
+def _write_coupon(out_dir: Path, tool_diameter: float) -> None:
     coupon_result = build_coupon(tool_diameter_mm=tool_diameter)
-    out_dir = Path("outputs") / "coupon" / species
     out_dir.mkdir(parents=True, exist_ok=True)
 
     pockets_path = out_dir / "pockets.stl"
@@ -530,6 +538,44 @@ def coupon(
     typer.secho(f"Wrote {pockets_path}", fg=typer.colors.GREEN)
     typer.secho(f"Wrote {tenons_path}", fg=typer.colors.GREEN)
     typer.secho(f"Wrote {manifest_path}", fg=typer.colors.GREEN)
+
+
+@app.command()
+def testpiece(config: Path = ConfigArg) -> None:
+    """Make a small trial cut from a built kit: a few risky parts, a base, a coupon (FR-34).
+
+    Run `build` first. Writes outputs/<campus>-testpiece/, with cut_sheet.txt
+    saying what to cut and what to write down afterwards. The base is flat
+    even if the kit's own base is terrain.
+    """
+    cfg = load_config(config)
+    try:
+        piece = build_test_piece(_load_built_kit(cfg, config))
+    except ValueError as exc:
+        typer.secho(f"{cfg.campus.kit_name}: {exc}.", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+    kit = piece.kit
+
+    out_dir = Path("outputs") / kit.campus
+    parts_dir = out_dir / "parts"
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    # A rebuilt campus can pick different parts. This folder gets handed to
+    # someone to cut, so clear out parts from an earlier run.
+    for old in parts_dir.glob("part-*.stl"):
+        old.unlink()
+    for part in kit.parts:
+        part_mesh(part).export(parts_dir / f"{part.id}.stl")
+    base = build_base_plate(kit.base_plate, BASE_PLATE_THICKNESS_MM)
+    cut_pockets(base, kit.parts, BASE_PLATE_THICKNESS_MM).export(out_dir / "base.stl")
+    render_layout(kit, out_dir / "layout.png")
+    (out_dir / "cut_sheet.txt").write_text(
+        build_cut_sheet(piece, cfg.materials.base), encoding="utf-8"
+    )
+    write_kit(kit, Path("data/interim") / kit.campus / "kit.json")
+    _write_coupon(out_dir / "coupon", cfg.tool.diameter_mm)
+    typer.secho(f"Wrote {len(kit.parts)} parts and a base to {out_dir}", fg=typer.colors.GREEN)
+    if not _run_check(kit, out_dir):
+        raise typer.Exit(code=1)
 
 
 @app.command()

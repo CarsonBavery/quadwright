@@ -426,3 +426,30 @@ def test_fr28_empty_focus_area_fails_with_a_reason(tmp_path, monkeypatch):
     result = runner.invoke(app, ["build", str(config)])
     assert result.exit_code == 1
     assert "no buildings" in result.output
+
+
+def test_fr34_testpiece_makes_a_checked_kit_and_clears_old_parts(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _cache_fixture_buildings(tmp_path)
+    _write_species_config(tmp_path)
+    config = _config_with_outputs(tmp_path, ["part_stl"])
+    out_dir = tmp_path / "outputs" / "example-university-testpiece"
+    (out_dir / "parts").mkdir(parents=True)
+    (out_dir / "parts" / "part-9999.stl").write_bytes(b"from an earlier run")
+
+    runner.invoke(app, ["build", config])
+    result = runner.invoke(app, ["testpiece", config])
+
+    assert result.exit_code == 0, result.output
+    assert "Check passed" in result.output
+    for name in ("base.stl", "layout.png", "cut_sheet.txt", "coupon/tenons.stl"):
+        assert (out_dir / name).stat().st_size > 0
+    parts = {path.name for path in (out_dir / "parts").iterdir()}
+    assert parts and "part-9999.stl" not in parts
+
+
+def test_fr34_testpiece_without_a_build_says_to_build_first(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["testpiece", _config_with_outputs(tmp_path, ["part_stl"])])
+    assert result.exit_code == 1
+    assert "quadwright build" in result.output

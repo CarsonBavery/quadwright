@@ -11,9 +11,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import trimesh
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+from shapely.affinity import translate
 from shapely.geometry.base import BaseGeometry
 
-from quadwright.model import Building
+from quadwright.joinery.cut import placed_pocket
+from quadwright.model import Building, Kit
 from quadwright.resolve.terrain import HeightGrid
 
 
@@ -38,6 +40,31 @@ def _add_polygon_patch(ax, geom: BaseGeometry) -> None:
     for polygon in polygons:
         x, y = polygon.exterior.xy
         ax.fill(x, y, facecolor="tan", edgecolor="black", linewidth=0.5)
+
+
+def render_layout(kit: Kit, out_path: str | Path) -> None:
+    """A top view of the base with every part labeled, for finding which goes where (FR-34)."""
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    min_x, min_y, max_x, max_y = kit.base_plate.bounds
+    fig, ax = plt.subplots(figsize=(10, 10 * (max_y - min_y) / (max_x - min_x) + 1), dpi=150)
+    ax.fill(*kit.base_plate.exterior.xy, facecolor="#8a6a52")
+    for part in kit.parts:
+        x, y = part.position_on_base
+        _add_polygon_patch(ax, translate(part.footprint_local, xoff=x, yoff=y))
+        pocket = placed_pocket(part)
+        for piece in pocket.geoms if pocket.geom_type == "MultiPolygon" else [pocket]:
+            ax.plot(*piece.exterior.xy, color="black", linewidth=0.8, linestyle="--")
+        # Under the part rather than on it: some parts are only a few mm wide.
+        middle_x = x + part.footprint_local.bounds[2] / 2
+        ax.annotate(part.id, (middle_x, y - 1.5), ha="center", va="top", color="white")
+    ax.set_aspect("equal")
+    ax.set_xlabel("mm")
+    ax.set_ylabel("mm")
+    ax.set_title(f"{kit.campus}, from above (dashed: pocket under the part)")
+    fig.savefig(out_path)
+    plt.close(fig)
 
 
 def render_heightmap(grid: HeightGrid, out_path: str | Path) -> None:

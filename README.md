@@ -43,6 +43,7 @@ See [docs/SETUP.md](docs/SETUP.md) for prerequisites and Claude Code tooling.
 | M12 heightmap (colorized elevation PNG) | Done |
 | M13 Setup sheets (per-part machining checklist) | Done |
 | M14 Tolerance coupon (`quadwright coupon`) | Done |
+| Trial cut from a built kit (`quadwright testpiece`) | Files ready, not cut yet |
 | M5 Joinery (tenon/dowel decision + cut into meshes) | Done -- flat bases only; uses a placeholder `clearance_mm` until a coupon is cut |
 | LIDAR building heights + assembled 3D model (FR-20, FR-21) | In review (#34) |
 | M15+ Always-buildable kits, then roofs and stepped massing | Planned -- see [docs/ROADMAP.md](docs/ROADMAP.md) |

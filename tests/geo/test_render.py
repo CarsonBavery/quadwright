@@ -8,10 +8,10 @@ from shapely.geometry import box
 from quadwright.config import Heights
 from quadwright.export.scene import build_campus_scene, place_buildings
 from quadwright.geo.footprints import load_buildings
-from quadwright.geo.render import render_footprints, render_heightmap, render_model
+from quadwright.geo.render import render_footprints, render_heightmap, render_layout, render_model
 from quadwright.mesh.extrude import build_base_plate
 from quadwright.mesh.terrain import FlatGround
-from quadwright.model import Building
+from quadwright.model import Building, Kit, Part, Tier
 from quadwright.resolve.terrain import HeightGrid
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "sample_buildings.geojson"
@@ -62,5 +62,14 @@ def test_fr21_writes_a_nonempty_model_png(tmp_path):
     out_path = tmp_path / "model.png"
 
     render_model(scene, out_path, title="test campus")
+
+    assert out_path.stat().st_size > 0
+
+
+def test_fr34_writes_a_nonempty_layout_png(tmp_path):
+    part = Part("part-0000", ("way/1",), box(0, 0, 10, 10), 5.0, Tier.BLOCK, (12, 12))
+    out_path = tmp_path / "new" / "layout.png"
+
+    render_layout(Kit("demo", box(0, 0, 40, 40), [part]), out_path)
 
     assert out_path.stat().st_size > 0

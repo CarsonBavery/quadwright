@@ -38,6 +38,7 @@ configs/campuses/<c>.yaml --load_config--> CampusConfig
   data/interim/<c>/kit.json   always written (export/kit.py write_kit) -- the contract
         | load_kit
         v
+  fab/testpiece.py    kit.json -> outputs/<c>-testpiece/ (parts, base, coupon, cut_sheet.txt; FR-34)
   check/rules.py      check_kit (kit.json + STLs) -> outputs/<c>/check_report.txt (FR-26)
 ```
 
@@ -67,11 +68,11 @@ then cut to it. `HeightGrid` values sit *on* grid points, not in cell corners.
 | --- | --- | --- | --- |
 | `model.py` | domain types, no heavy imports | `Building`, `Part`, `Joint`, `Setup`, `Kit`, `FabSpec` (tool, scale, depths a kit was built with), `Tier` (MERGE 0, BLOCK 1, ROTATED 2, HERO 3), `HeightSource`, `RoofShape` | via others |
 | `config.py` | YAML schema (pydantic, `extra="forbid"`) | `Focus`, `CampusArea.kit_name`, `CampusConfig` (campus, scale, tool, materials, heights, tiers, roofs, outputs), `OutputKind`, `load_config`, `SpeciesConfig`, `load_species_config` | `tests/test_config.py` |
-| `cli.py` | typer app, `build` orchestration | `validate`, `fetch`, `preview`, `audit`, `build` (runs the check, report-only), `check` (exits 1 on errors), `coupon`; stubs `jig`, `sheets` (`_planned`); helpers `_load_campus_buildings`, `_cached_lidar_paths`, `_load_terrain_grid`, `_build_base`, `_run_check`, `_kit_path` | `tests/test_cli.py` |
+| `cli.py` | typer app, `build` orchestration | `validate`, `fetch`, `preview`, `audit`, `build` (runs the check, report-only), `check` (exits 1 on errors), `coupon`, `testpiece`; stubs `jig`, `sheets` (`_planned`); helpers `_load_campus_buildings`, `_cached_lidar_paths`, `_load_terrain_grid`, `_build_base`, `_run_check`, `_kit_path` | `tests/test_cli.py` |
 | `sources/osm.py` | Overpass/Nominatim via osmnx, cache-if-exists | `fetch_buildings`, `fetch_campus_boundary` | `tests/sources/test_osm.py` (mocked) |
 | `sources/lidar.py` | USGS 3DEP tiles: `.vpc` index + `0_file_download_links.txt` | `fetch_campus_lidar` (writes `lidar/tiles.json` manifest first), `cached_lidar_tiles` (raises `IncompleteLidarError` on a partial set), `_download` (retries 429/5xx, `Retry-After` or 10-160 s backoff), `_download_once` (`.part` then rename) | `tests/sources/test_lidar.py` |
 | `geo/footprints.py` | normalize + reproject + boundary filter | `load_buildings`, `_in_campus_scope` (centroid-in-boundary OR `historic=*` OR named include), `load_campus_boundary`, `campus_bbox_local`, `focus_area_local`, `utm_crs_for_bbox` | `tests/geo/test_footprints.py` |
-| `geo/render.py` | matplotlib PNGs | `render_footprints`, `render_heightmap`, `render_model` (#34, two panels: whole + core close-up) | `tests/geo/test_render.py` |
+| `geo/render.py` | matplotlib PNGs | `render_footprints`, `render_heightmap`, `render_model` (#34, two panels: whole + core close-up), `render_layout` (labeled top view) | `tests/geo/test_render.py` |
 | `resolve/heights.py` | rule-based height | `resolve_height`, `_parse_height_tag` | `tests/resolve/test_heights.py` |
 | `resolve/terrain.py` | ground grid from LAS class 2 | `HeightGrid`, `build_height_grid` (mean around each grid point, `_fill_empty_cells`), `ignore_ground_outside`, `GROUND_CLASSIFICATION`, `_vertical_unit_to_meters` | `tests/resolve/test_terrain.py` |
 | `resolve/lidar_heights.py` (#34) | LoD1 heights from LAS class 6 | `measure_building_heights` (roof p70 - ground p5 in a 0.5-4 m ring), `apply_lidar_heights` (replaces only `levels`/`default`), `_PointsSortedByX` | `tests/resolve/test_lidar_heights.py` |
@@ -84,10 +85,11 @@ then cut to it. `HeightGrid` values sit *on* grid points, not in cell corners.
 | `parts/setups.py` | tier -> setups | `assign_setups` (BLOCK/MERGE: top + bottom; ROTATED/HERO: top + 4 sides + bottom) | `tests/parts/test_setups.py` |
 | `parts/report.py` / `sheets.py` | text outputs | `build_tier_report` (+ skipped buildings section), `build_setup_sheets` | `tests/parts/test_report.py`, `test_sheets.py` |
 | `joinery/tenons.py` | joint *decision* | `build_joint`, `MissingClearanceError`, `_needs_dowel_fallback`, `_pins_fit` (dowels only if both holes fit and the bit can cut them; else tenon), `DOWEL_FALLBACK_BELOW_TOOL_DIAMETERS`, `_dowel_points` (#36) | `tests/joinery/test_tenons.py` |
-| `joinery/milling.py` | what a round bit leaves (FR-25, ADR-0008) | `pocket_as_milled` (opening), `outside_as_milled` (closing), `body_outline`, `joint_outline` (shared by pocket and tenon), `tenon_fits`, `has_room_for_bit`, `TOLERANCE_MM` | `tests/joinery/test_milling.py` |
-| `joinery/cut.py` | joint *geometry* (the only booleans besides coupon) | `boss_for_joint`, `pocket_cutter_for_part`, `POCKET_DEPTH_MM`, `DOWEL_DIAMETER_MM`, `_OVERSHOOT_MM` | `tests/joinery/test_cut.py` |
+| `joinery/milling.py` | what a round bit leaves (FR-25, ADR-0008) | `pocket_as_milled` (opening), `outside_as_milled` (closing), `body_outline`, `joint_outline` (shared by pocket and tenon), `tenon_fits`, `has_room_for_bit`, `can_twist`, `TOLERANCE_MM`, `MAX_TWIST_DEG` | `tests/joinery/test_milling.py` |
+| `joinery/cut.py` | joint *geometry* (the only booleans besides coupon) | `boss_for_joint`, `pocket_cutter_for_part`, `part_mesh`, `cut_pockets`, `placed_pocket`, `POCKET_DEPTH_MM`, `DOWEL_DIAMETER_MM`, `_OVERSHOOT_MM` | `tests/joinery/test_cut.py` |
 | `fab/coupon.py` | clearance test piece | `build_coupon`, `build_manifest`, `DEFAULT_CLEARANCES_MM` | `tests/fab/test_coupon.py` |
-| `check/rules.py` | manufacturability rules (FR-26) | `check_kit`, `Finding`, `THIN_WALL_MM`, `MIN_SUPPORT_SHARE`, `MAX_TWIST_DEG` | `tests/check/test_rules.py` |
+| `fab/testpiece.py` | trial cut from a kit's riskiest parts (FR-34) | `build_test_piece`, `TestPiece`, `build_cut_sheet`, `MAX_PART_SIDE_MM`, `ROW_WIDTH_MM`, `MARGIN_MM` | `tests/fab/test_testpiece.py` |
+| `check/rules.py` | manufacturability rules (FR-26) | `check_kit`, `Finding`, `THIN_WALL_MM`, `MIN_SUPPORT_SHARE` | `tests/check/test_rules.py` |
 | `check/report.py` | check_report.txt | `summarize`, `build_check_report` | `tests/check/test_report.py` |
 | `export/kit.py` | kit.json reader and writer | `write_kit`, `load_kit`, `SCHEMA_VERSION` (raise it when the format changes), `KitVersionError` | `tests/export/test_kit.py` |
 | `export/scene.py` (#34) | assembled campus | `PlacedBuilding`, `seat_building`, `place_buildings`, `build_campus_scene`, `write_glb`, `WALNUT_RGBA`, `MAPLE_SHADES_RGBA` | `tests/export/test_scene.py` |
@@ -108,7 +110,7 @@ classifier planned, `pip install -e ".[ml]"` adds scikit-learn).
 | `_CLOSING_MARGIN_MM` | 0.01 | `parts/merge.py` |
 | `ROOF_PERCENTILE` / `GROUND_PERCENTILE` | 70 / 5 | `resolve/lidar_heights.py` |
 | `MIN_ROOF_POINTS` / `MIN_RELATIVE_DENSITY` | 10 / 0.5 | `resolve/lidar_heights.py` |
-| `THIN_WALL_MM` / `MIN_SUPPORT_SHARE` / `MAX_TWIST_DEG` | 1.0 / 0.5 / 5 (placeholders, warnings only) | `check/rules.py` |
+| `THIN_WALL_MM` / `MIN_SUPPORT_SHARE` / `MAX_TWIST_DEG` | 1.0 / 0.5 / 5 (placeholders, warnings only) | `check/rules.py`, `joinery/milling.py` |
 | `campus.focus.rim_mm` / `OUTLINE_REACH_MM` | 10 / 20 (looks, not measured) | campus YAML / `parts/district.py` |
 | terrain cell size | `tool.diameter_mm / scale_mm_per_m` (~22 m at UNC) | `cli._load_terrain_grid` |
 | coupon | 20 mm pockets, 10 mm deep, 0.05-0.25 clearances | `fab/coupon.py` |

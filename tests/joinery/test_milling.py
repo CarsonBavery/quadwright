@@ -5,6 +5,7 @@ from shapely.geometry import MultiPolygon, Polygon, box
 
 from quadwright.joinery.milling import (
     body_outline,
+    can_twist,
     has_room_for_bit,
     joint_outline,
     outside_as_milled,
@@ -75,3 +76,9 @@ def test_fr25_room_for_the_bit_is_about_the_shape_not_its_bounding_box():
     diagonal = Polygon([(0, 0), (1, 0), (20, 19), (20, 20), (19, 20), (0, 1)])
     assert not has_room_for_bit(diagonal, BIT)
     assert has_room_for_bit(box(0, 0, 4, 4), BIT)
+
+
+def test_fr25_only_nearly_round_tenons_can_twist():
+    for size, twists in ((3.4, True), (20, False)):
+        outline = joint_outline(box(0, 0, size, size), CLEARANCE, BIT)
+        assert can_twist(outline.buffer(-CLEARANCE), outline, RADIUS) is twists

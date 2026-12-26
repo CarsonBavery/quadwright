@@ -7,8 +7,11 @@ part, a matching pocket to subtract from the base plate.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import trimesh
 from shapely.affinity import translate
+from shapely.geometry.base import BaseGeometry
 
 from quadwright.mesh.extrude import extrude_box
 from quadwright.model import Joint, Part
@@ -26,6 +29,27 @@ DOWEL_DIAMETER_MM = 3.0
 # sits exactly coplanar with the face it's added to or cut from -- same
 # trick as fab/coupon.py's pocket cutter (built POCKET_DEPTH_MM + 1.0 deep).
 _OVERSHOOT_MM = 1.0
+
+
+def placed_pocket(part: Part) -> BaseGeometry:
+    """Where a part cuts into the base, in campus mm: its pocket, or its footprint if none."""
+    pocket = part.joint.pocket_shape if part.joint is not None else None
+    shape: BaseGeometry = part.footprint_local if pocket is None else pocket
+    return translate(shape, xoff=part.position_on_base[0], yoff=part.position_on_base[1])
+
+
+def part_mesh(part: Part) -> trimesh.Trimesh:
+    """The finished part: its building block with the joint on the underside."""
+    return extrude_box(part.footprint_local, part.height_mm).union(boss_for_joint(part.joint))
+
+
+def cut_pockets(
+    base: trimesh.Trimesh, parts: Sequence[Part], base_top_mm: float
+) -> trimesh.Trimesh:
+    """The flat base with every part's pocket (or dowel holes) cut into it."""
+    if not parts:
+        return base
+    return base.difference([pocket_cutter_for_part(part, base_top_mm) for part in parts])
 
 
 def boss_for_joint(joint: Joint, pocket_depth_mm: float = POCKET_DEPTH_MM) -> trimesh.Trimesh:

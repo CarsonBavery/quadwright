@@ -56,6 +56,6 @@ M15 `quadwright check` (FR-26) is built; `build` reports it but does not fail.
 District kits (FR-28, ADR-0007) are built: `campus.focus`, base shaped around its
 buildings, first config unc-charlotte-core.
 M18 joints rounded to the bit on both sides (FR-25, ADR-0008, Carson 2026-12-26):
-district kits pass the check on flat bases. Next: cut a real test piece, then M17
-terrain pockets.
+district kits pass the check on flat bases. `quadwright testpiece`
+(FR-34) makes the first trial cut. Next: cut it for real, then M17 terrain pockets.
 Reasons and order: docs/PRODUCT_REPORT.md.

@@ -14,12 +14,18 @@ lets both be cut exactly as drawn.
 
 from __future__ import annotations
 
+from shapely.affinity import rotate
 from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.base import BaseGeometry
 
 # 10 microns: overlaps smaller than this come from drawing arcs as short
 # straight segments, not from anything a mill would show.
 TOLERANCE_MM = 0.01
+
+# PLACEHOLDER: a part that can turn this far in its pocket counts as loose.
+# ADR-0004 wants parts that can't rotate, but a small tenon rounded for the
+# bit is nearly a circle.
+MAX_TWIST_DEG = 5.0
 
 # Outlines are rounded to slightly more than the bit's radius, so that the
 # segments standing in for each arc never dip under it.
@@ -54,6 +60,17 @@ def tenon_fits(pocket: BaseGeometry, tenon: BaseGeometry, tool_radius_mm: float)
     """True when the tenon goes into the pocket, once both are cut with this bit."""
     cut_pocket = pocket_as_milled(pocket, tool_radius_mm).buffer(TOLERANCE_MM)
     return outside_as_milled(tenon, tool_radius_mm).difference(cut_pocket).area < 1e-6
+
+
+def can_twist(
+    tenon: BaseGeometry, pocket: BaseGeometry, tool_radius_mm: float, degrees: float = MAX_TWIST_DEG
+) -> bool:
+    """True when the seated tenon can turn this far, either way, before it jams."""
+    cut_pocket = pocket_as_milled(pocket, tool_radius_mm).buffer(TOLERANCE_MM)
+    return any(
+        cut_pocket.contains(rotate(tenon, angle, origin=tenon.centroid))
+        for angle in (degrees, -degrees)
+    )
 
 
 def body_outline(footprint_mm: Polygon | MultiPolygon, tool_diameter_mm: float) -> Polygon:
